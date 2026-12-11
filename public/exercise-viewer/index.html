@@ -44,15 +44,17 @@
   body.embed #stage { min-height:0; }
   body.embed, html.embed { background:#111113; }
   body.embed .views { left:8px; right:8px; top:6px; max-width:none; flex-wrap:wrap; justify-content:flex-start; gap:4px; }
-  body.embed .views button { padding:4px 8px; font-size:12px; flex:0 0 auto; }
-  body.embed .muscles { top:70px; left:8px; max-width:170px; padding:6px 8px; }
+  body.embed .views button { padding:3px 6px; font-size:11px; flex:0 0 auto; }
+  body.embed .muscles { top:62px; left:8px; max-width:170px; padding:5px 8px; }
   body.embed .credit { bottom:2px; left:8px; max-width:calc(100% - 16px); font-size:8px; }
-  body.embed #palBtn { bottom:22px !important; right:8px !important; padding:3px 8px; font-size:11px; }
-  body.embed .bar { padding:6px 10px calc(14px + env(safe-area-inset-bottom)); gap:6px 10px; flex-wrap:nowrap; }
+  body.embed #palBtn { bottom:80px !important; right:8px !important; padding:3px 8px; font-size:11px; }
+  body.embed .bar { padding:6px 10px calc(34px + env(safe-area-inset-bottom)); gap:6px 8px; flex-wrap:nowrap; overflow:hidden; }
   body.embed .bar button { padding:4px 8px; font-size:12px; }
   body.embed #play { min-width:56px; }
-  body.embed #scrub { min-width:60px; }
-  body.embed #frame { min-width:44px; font-size:11px; }
+  body.embed #scrub { min-width:30px; flex:1 1 30px; }
+  body.embed #frame { display:none; }
+  body.embed .speeds { gap:3px; }
+  body.embed .speeds button { padding:4px 6px; }
 </style>
 </head>
 <body>
