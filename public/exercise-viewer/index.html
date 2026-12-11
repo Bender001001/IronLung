@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IronLog Exercise Viewer</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e8eaf0; --dim:#9aa1b2; --accent:#ff6a3d; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { padding:12px 16px; display:flex; align-items:baseline; gap:10px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; letter-spacing:.02em; }
+  header span { color:var(--dim); font-size:13px; }
+  #stage { position:relative; flex:1; min-height:300px; }
+  canvas { display:block; width:100%; height:100%; }
+  #status { position:absolute; inset:0; display:grid; place-items:center; color:var(--dim); pointer-events:none; }
+  .views { position:absolute; top:10px; right:10px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; max-width:calc(100% - 190px); }
+  .credit { position:absolute; left:10px; bottom:46px; font-size:9px; line-height:1.3; color:#8a8f99; opacity:.6; max-width:55%; pointer-events:none; }
+  
+  .credit a { color:#aab; pointer-events:auto; }
+  .muscles { position:absolute; top:10px; left:10px; background:rgba(24,27,34,.85); border:1px solid var(--line); border-radius:8px; padding:8px 10px; max-width:190px; }
+  .muscles b { cursor:pointer; user-select:none; display:block; font-size:12px; color:var(--dim); font-weight:600; margin-bottom:4px; text-transform:uppercase; letter-spacing:.05em; }
+  .muscles div { font-size:13px; }
+  .muscles .p { color:var(--accent); }
+  .muscles.col .r, .muscles.col div { display:none; } .muscles b::after { content:' \25BE'; } .muscles.col b::after { content:' \25B8'; }
+  .muscles .r { display:block; margin:3px 0; font-size:12.5px; }
+  .muscles .r { color:#e6e8ee; } .muscles .r i { display:block; height:5px; border-radius:3px; margin-top:3px; box-shadow: 0 0 0 100px rgba(255,255,255,.06) inset; }
+  .bar { background:var(--panel); border-top:1px solid var(--line); padding:10px 14px calc(10px + env(safe-area-inset-bottom)); display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
+  button { background:#232733; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button:hover { border-color:#3b4252; }
+  button.on { background:var(--accent); border-color:var(--accent); color:#111; font-weight:600; }
+  #play { min-width:74px; }
+  label { color:var(--dim); font-size:13px; display:flex; align-items:center; gap:8px; }
+  input[type=range] { accent-color:var(--accent); }
+  #scrub { flex:1; min-width:160px; }
+  .speeds { display:flex; gap:4px; }
+  .speeds button { padding:5px 9px; font-size:13px; }
+  .picker { display:flex; gap:6px; padding:8px 12px; overflow-x:auto; border-bottom:1px solid var(--line); }
+  .picker button { white-space:nowrap; flex:0 0 auto; }
+  .picker { scrollbar-width:thin; -webkit-overflow-scrolling:touch; }
+  #frame { color:var(--dim); font-variant-numeric:tabular-nums; font-size:13px; min-width:76px; }
+  body.embed header, body.embed .picker { display:none; }
+  body.embed #stage { min-height:0; }
+</style>
+</head>
+<body>
+<script>if (/[?&]embed\b/.test(location.search)) document.body.className = 'embed';</script>
+<header><h1>IronLog Exercise Viewer</h1><span id="sub">IronLog lifts</span></header>
+<div class="picker" id="picker"></div>
+<div id="stage">
+  <div id="status">Loading model…</div>
+  <div class="muscles" id="muscles"></div>
+  <div class="views">
+    <button data-view="front" class="on">Front</button>
+    <button data-view="side">Side</button>
+    <button data-view="back">Back</button>
+    <button data-view="angle">45°</button>
+    <button data-mode="musc" class="on">Muscles</button>
+    <button data-mode="xray">X-ray</button>
+    <button data-mode="skin">Body</button>
+    <button id="thruBtn" title="See primary muscles through other tissue">Through: On</button>
+    <button id="eqBtn" title="Equipment: auto / solid / ghost / hidden">Equip: Auto</button>
+  </div>
+</div>
+<div class="bar">
+  <button id="play">Pause</button>
+  <div class="speeds">
+    <button data-speed="0.25">¼×</button>
+    <button data-speed="0.5">½×</button>
+    <button data-speed="1" class="on">1×</button>
+  </div>
+  <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Scrub">
+  <span id="frame">0.00 s</span>
+</div>
+
+<script type="application/octet-stream" data-lift="Incline DB Press" data-src="g/incline.txt"></script>
+<script type="application/octet-stream" data-lift="Low Incline DB Press" data-src="g/low_incline.txt"></script>
+<script type="application/octet-stream" data-lift="Low-to-High Cable Fly" data-src="g/low_high_fly.txt"></script>
+<script type="application/octet-stream" data-lift="Pec Deck" data-src="g/pec_deck.txt"></script>
+<script type="application/octet-stream" data-lift="Lat Pulldown" data-src="g/pulldown.txt"></script>
+<script type="application/octet-stream" data-lift="Single Arm Lat Pulldown" data-src="g/single_pulldown.txt"></script>
+<script type="application/octet-stream" data-lift="Straight Arm Pulldown" data-src="g/straight_arm_pulldown.txt"></script>
+<script type="application/octet-stream" data-lift="Lat-Bias Chest Supported Row" data-src="g/lat_row.txt"></script>
+<script type="application/octet-stream" data-lift="Chest Supported Row (Mid Back)" data-src="g/mid_row.txt"></script>
+<script type="application/octet-stream" data-lift="Seated Cable Row" data-src="g/cable_row.txt"></script>
+<script type="application/octet-stream" data-lift="Barbell Row" data-src="g/bb_row.txt"></script>
+<script type="application/octet-stream" data-lift="Pull-Up" data-src="g/pullup.txt"></script>
+<script type="application/octet-stream" data-lift="Rear Delt Fly" data-src="g/rear_fly.txt"></script>
+<script type="application/octet-stream" data-lift="Lateral Raise" data-src="g/lat_raise.txt"></script>
+<script type="application/octet-stream" data-lift="Cable/Machine Lateral Raise" data-src="g/cable_lat_raise.txt"></script>
+<script type="application/octet-stream" data-lift="Overhead Press" data-src="g/ohp.txt"></script>
+<script type="application/octet-stream" data-lift="Triceps Pushdown" data-src="g/pushdown.txt"></script>
+<script type="application/octet-stream" data-lift="Rope Triceps Pressdown" data-src="g/rope_pressdown.txt"></script>
+<script type="application/octet-stream" data-lift="Overhead Triceps Extension" data-src="g/oh_triceps.txt"></script>
+<script type="application/octet-stream" data-lift="Cross-Body Rope Extension" data-src="g/cross_body_rope.txt"></script>
+<script type="application/octet-stream" data-lift="Bicep Curl" data-src="g/db_curl.txt"></script>
+<script type="application/octet-stream" data-lift="Incline DB Curl" data-src="g/incline_curl.txt"></script>
+<script type="application/octet-stream" data-lift="Hammer Curl" data-src="g/hammer_curl.txt"></script>
+<script type="application/octet-stream" data-lift="EZ Bar Curl" data-src="g/ez_curl.txt"></script>
+<script type="application/octet-stream" data-lift="Spider Curl" data-src="g/spider_curl.txt"></script>
+<script type="application/octet-stream" data-lift="Back Squat" data-src="g/squat.txt"></script>
+<script type="application/octet-stream" data-lift="Smith Squat (Heel Elevated)" data-src="g/smith_squat.txt"></script>
+<script type="application/octet-stream" data-lift="Bulgarian Split Squat" data-src="g/bulgarian.txt"></script>
+<script type="application/octet-stream" data-lift="Hack Squat" data-src="g/hack.txt"></script>
+<script type="application/octet-stream" data-lift="Leg Press" data-src="g/leg_press.txt"></script>
+<script type="application/octet-stream" data-lift="Leg Extension" data-src="g/leg_extension.txt"></script>
+<script type="application/octet-stream" data-lift="Romanian Deadlift" data-src="g/rdl.txt"></script>
+<script type="application/octet-stream" data-lift="Deadlift" data-src="g/deadlift.txt"></script>
+<script type="application/octet-stream" data-lift="Hip Thrust" data-src="g/hip_thrust.txt"></script>
+<script type="application/octet-stream" data-lift="Seated Leg Curl" data-src="g/leg_curl.txt"></script>
+<script type="application/octet-stream" data-lift="Hip Abductor Machine" data-src="g/hip_abductor.txt"></script>
+<script type="application/octet-stream" data-lift="Hip Adductor Machine" data-src="g/hip_adductor.txt"></script>
+<script type="application/octet-stream" data-lift="Standing Calf Raise" data-src="g/calf_raise.txt"></script>
+<script type="application/octet-stream" data-lift="Seated Calf Raise" data-src="g/seated_calf.txt"></script>
+<script type="application/octet-stream" data-lift="Decline Weighted Sit-up" data-src="g/decline_situp.txt"></script>
+<script type="application/octet-stream" data-lift="Hanging Leg Raise" data-src="g/hanging_leg_raise.txt"></script>
+<script type="application/octet-stream" data-lift="Flat DB Press" data-src="g/flat_db_press.txt"></script>
+<script type="application/octet-stream" data-lift="Face Pull" data-src="g/face_pull.txt"></script>
+<script type="application/octet-stream" data-lift="Machine Shrug" data-src="g/machine_shrug.txt"></script>
+<script type="application/octet-stream" data-lift="High-to-Low Cable Fly" data-src="g/high_low_fly.txt"></script>
+<script type="application/octet-stream" data-lift="Ab Wheel Rollout" data-src="g/ab_wheel.txt"></script>
+<script type="application/octet-stream" data-lift="Cable Crunch" data-src="g/cable_crunch.txt"></script>
+<script type="application/octet-stream" data-lift="Neutral Grip Lat Pulldown" data-src="g/neutral_pulldown.txt"></script>
+<script type="application/octet-stream" data-lift="Preacher Curl" data-src="g/preacher_curl.txt"></script>
+<script type="application/octet-stream" data-lift="Sled Drag" data-src="g/sled_drag.txt"></script>
+<script type="application/octet-stream" data-lift="Incline Treadmill Walk" data-src="g/incline_treadmill.txt"></script>
+<script type="application/octet-stream" data-lift="Stair Master" data-src="g/stair_master.txt"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.min.js",
+  "three/addons/": "./vendor/addons/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const stage = document.getElementById('stage');
+const status = document.getElementById('status');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f1115);
+scene.fog = new THREE.Fog(0x0f1115, 6, 14);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xdfe6ff, 0x1a1d24, 1.4));
+const fillL = new THREE.DirectionalLight(0xffffff, 1.1); scene.add(fillL);
+const rimL = new THREE.DirectionalLight(0x9fc2ff, 2.4); rimL.position.set(-3, 4, -4); scene.add(rimL);
+const rimR = new THREE.DirectionalLight(0xffd2b0, 1.7); rimR.position.set(4, 2, -3); scene.add(rimR);
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(2.5, 5, 3.5); sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024); sun.shadow.radius = 6; sun.shadow.blurSamples = 12;
+Object.assign(sun.shadow.camera, { left:-2, right:2, top:2, bottom:-2 });
+scene.add(sun);
+
+const floor = new THREE.Mesh(new THREE.CircleGeometry(3, 48), new THREE.MeshStandardMaterial({ color:0x1b1f27, roughness:.95 }));
+floor.rotation.x = -Math.PI/2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(6, 24, 0x232833, 0x1b1f28); grid.position.y = 0.001; scene.add(grid);
+{ const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d'); const gr = g.createRadialGradient(128,128,10,128,128,128); gr.addColorStop(0,'rgba(255,120,60,0.22)'); gr.addColorStop(0.45,'rgba(255,120,60,0.07)'); gr.addColorStop(1,'rgba(255,120,60,0)'); g.fillStyle = gr; g.fillRect(0,0,256,256);
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false })); glow.rotation.x = -Math.PI/2; glow.position.y = 0.002; scene.add(glow); }
+
+const MUSCLES = {
+  'Air Squat': [['Quadriceps','Glutes'],['Adductors','Hamstrings','Core']],
+  'Push Up': [['Chest','Triceps'],['Front delts','Core','Serratus']],
+  'Burpee': [['Quads','Chest','Glutes'],['Shoulders','Triceps','Core','Calves']],
+  'Jumping Jacks': [['Calves','Glutes'],['Shoulders','Hip abductors','Adductors']],
+  'Situps': [['Abs','Hip flexors'],['Obliques']],
+  'Incline DB Press': [['Upper chest','Front delts'],['Triceps','Chest']],
+  'Lateral Raise': [['Side delts'],['Front delts','Traps']],
+  'Triceps Pushdown': [['Triceps'],['Forearms']],
+  'Lat Pulldown': [['Lats','Biceps','Upper back'],['Rear delts','Forearms']],
+  'Seated Cable Row': [['Upper back','Lats','Biceps'],['Rear delts','Lower back','Forearms']],
+  'Neutral Grip Lat Pulldown': [['Lats'],['Biceps','Upper back','Rear delts','Forearms']],
+  'Preacher Curl': [['Biceps','Brachialis'],['Forearms','Front delts']],
+  'Sled Drag': [['Quads','Glutes'],['Calves','Hamstrings','Forearms','Lower back','Abs']],
+  'Incline Treadmill Walk': [['Glutes','Calves'],['Quads','Hamstrings']],
+  'Stair Master': [['Quads','Glutes'],['Calves','Hamstrings','Adductors']],
+  'Ab Wheel Rollout': [['Abs'],['Lats','Front delts']],
+  'Cable Crunch': [['Abs'],['Lower back']],
+  'Flat DB Press': [['Chest','Front delts'],['Triceps','Upper chest']],
+  'Face Pull': [['Rear delts','Upper back'],['Traps','Biceps']],
+  'Machine Shrug': [['Traps'],['Upper back','Forearms']],
+  'High-to-Low Cable Fly': [['Chest'],['Front delts','Abs']],
+  'Back Squat': [['Quads','Glutes'],['Adductors','Lower back','Core']],
+  'Bicep Curl': [['Biceps'],['Brachialis','Forearms']]
+};
+const REGION = { 'Upper chest':[1], 'Chest':[2], 'Front delts':[3], 'Side delts':[4], 'Rear delts':[5], 'Delts':[3,4,5], 'Shoulders':[3,4,5],
+  'Biceps':[6], 'Triceps':[7], 'Forearms':[8], 'Brachialis':[19], 'Traps':[9], 'Upper back':[9,10], 'Lats':[11], 'Abs':[12], 'Core':[12],
+  'Lower back':[13], 'Back':[10,13], 'Glutes':[14], 'Quads':[15], 'Quadriceps':[15], 'Hamstrings':[16], 'Adductors':[17], 'Calves':[18] };
+const HOT = new THREE.Color(0xff5a2a), WARM = new THREE.Color(0xffc49a);
+const ROLES = {
+  'Incline DB Press': {'Upper chest':1,'Front delts':.72,'Triceps':.55,'Chest':.45,'Abs':.12},
+  'Lat Pulldown': {'Lats':1,'Biceps':.62,'Upper back':.52,'Rear delts':.28,'Forearms':.2},
+  'Seated Cable Row': {'Upper back':1,'Lats':.78,'Biceps':.58,'Rear delts':.4,'Forearms':.18},
+  'Lateral Raise': {'Side delts':1,'Front delts':.2,'Rear delts':.18,'Traps':.16},
+  'Triceps Pushdown': {'Triceps':1,'Forearms':.18},
+  'Bicep Curl': {'Biceps':1,'Brachialis':.55,'Forearms':.35,'Front delts':.08},
+  'Pull-Up': {'Lats':1,'Biceps':.66,'Upper back':.55,'Rear delts':.25,'Forearms':.28,'Abs':.16},
+  'Pec Deck': {'Chest':1,'Front delts':.26,'Upper chest':.25},
+  'Rear Delt Fly': {'Rear delts':1,'Upper back':.55,'Traps':.22},
+  'Overhead Press': {'Front delts':1,'Side delts':.62,'Triceps':.7,'Upper chest':.22,'Traps':.2,'Abs':.22},
+  'Barbell Row': {'Upper back':1,'Lats':.82,'Biceps':.58,'Rear delts':.45,'Lower back':.32,'Forearms':.2},
+  'Back Squat': {'Quads':1,'Glutes':.85,'Adductors':.5,'Lower back':.3,'Abs':.26,'Hamstrings':.2},
+  'Romanian Deadlift': {'Hamstrings':1,'Glutes':.82,'Lower back':.52,'Adductors':.22,'Forearms':.16},
+  'Leg Press': {'Quads':1,'Glutes':.68,'Adductors':.3,'Hamstrings':.18},
+  'Seated Leg Curl': {'Hamstrings':1,'Calves':.18},
+  'Standing Calf Raise': {'Calves':1},
+  'Deadlift': {'Glutes':1,'Hamstrings':.82,'Lower back':.68,'Traps':.46,'Quads':.36,'Forearms':.3,'Lats':.22},
+  'Neutral Grip Lat Pulldown': {'Lats':1,'Biceps':.62,'Upper back':.5,'Brachialis':.35,'Rear delts':.25,'Forearms':.2},
+  'Preacher Curl': {'Biceps':1,'Brachialis':.6,'Forearms':.35,'Front delts':.15},
+  'Incline Treadmill Walk': {'Glutes':1,'Calves':.9,'Hamstrings':.7,'Quads':.6,'Abs':.2},
+  'Stair Master': {'Quads':1,'Glutes':1,'Calves':.7,'Hamstrings':.5,'Adductors':.3,'Abs':.2},
+  'Sled Drag': {'Quads':1,'Glutes':.65,'Calves':.5,'Hamstrings':.4,'Forearms':.3,'Lower back':.25,'Abs':.2},
+  'Ab Wheel Rollout': {'Abs':1,'Lats':.4,'Front delts':.3,'Lower back':.2,'Triceps':.15},
+  'Cable Crunch': {'Abs':1,'Lower back':.12},
+  'Flat DB Press': {'Chest':1,'Front delts':.7,'Triceps':.6,'Upper chest':.5,'Abs':.1},
+  'Face Pull': {'Rear delts':1,'Upper back':.7,'Traps':.4,'Biceps':.12},
+  'Machine Shrug': {'Traps':1,'Upper back':.35,'Forearms':.25},
+  'High-to-Low Cable Fly': {'Chest':1,'Front delts':.4,'Abs':.1},
+  'Hip Thrust': {'Glutes':1,'Hamstrings':.4,'Adductors':.22,'Abs':.12},
+  'Hack Squat': {'Quads':1,'Glutes':.62,'Adductors':.28,'Hamstrings':.12},
+  'Smith Squat (Heel Elevated)': {'Quads':1,'Glutes':.6,'Adductors':.4,'Abs':.15},
+  'Bulgarian Split Squat': {'Quads':1,'Glutes':.75,'Adductors':.4,'Hamstrings':.2},
+  'Leg Extension': {'Quads':1},
+  'Seated Calf Raise': {'Calves':1},
+  'Hip Abductor Machine': {'Glutes':1},
+  'Hip Adductor Machine': {'Adductors':1},
+  'Decline Weighted Sit-up': {'Abs':1},
+  'Hanging Leg Raise': {'Abs':1,'Forearms':.2},
+  'Lat-Bias Chest Supported Row': {'Lats':1,'Upper back':.55,'Biceps':.5,'Rear delts':.35},
+  'Chest Supported Row (Mid Back)': {'Upper back':1,'Lats':.55,'Rear delts':.5,'Biceps':.45},
+  'Single Arm Lat Pulldown': {'Lats':1,'Biceps':.55,'Upper back':.3},
+  'Straight Arm Pulldown': {'Lats':1,'Triceps':.2},
+  'Low Incline DB Press': {'Upper chest':1,'Front delts':.6,'Triceps':.5,'Chest':.5},
+  'Low-to-High Cable Fly': {'Upper chest':1,'Chest':.4,'Front delts':.35},
+  'Overhead Triceps Extension': {'Triceps':1},
+  'Cross-Body Rope Extension': {'Triceps':1},
+  'Rope Triceps Pressdown': {'Triceps':1,'Forearms':.18},
+  'Incline DB Curl': {'Biceps':1,'Brachialis':.35,'Forearms':.3},
+  'Hammer Curl': {'Brachialis':1,'Biceps':.8,'Forearms':.55},
+  'EZ Bar Curl': {'Biceps':1,'Brachialis':.45,'Forearms':.3},
+  'Spider Curl': {'Biceps':1,'Brachialis':.4,'Forearms':.3},
+  'Cable/Machine Lateral Raise': {'Side delts':1,'Front delts':.15}
+};
+let HSTOPS = [[0, 0xb04a3f], [0.12, 0xc24a38], [0.35, 0xcc5544], [0.58, 0xf59e42], [0.82, 0xffc247], [1, 0xffd54a]].map(([w, c]) => [w, new THREE.Color(c)]);
+const _hc = new THREE.Color();
+function heat(w){ for (let i = 1; i < HSTOPS.length; i++) if (w <= HSTOPS[i][0]) { const [a, ca] = HSTOPS[i-1], [b, cb] = HSTOPS[i]; return _hc.copy(ca).lerp(cb, (w - a) / (b - a)); } return _hc.copy(HSTOPS[HSTOPS.length-1][1]); }
+let bodies = [], showMuscles = true, hiMap = new Map();
+const ANSLUGS = ['forearms','brachialis','upper_chest','chest','front_delts','side_delts','rear_delts','biceps','triceps','traps','upper_back','lats','abs','lower_back','glutes','quads','hamstrings','adductors','calves'];
+const ANID = { forearms:8, brachialis:19, upper_chest:1, chest:2, front_delts:3, side_delts:4, rear_delts:5, biceps:6, triceps:7, traps:9, upper_back:10, lats:11, abs:12, lower_back:13, glutes:14, quads:15, hamstrings:16, adductors:17, calves:18 };
+const ANBASE = new THREE.Color(0x80858c);
+const PALS = {
+  Contrast: { base: 0x80858c, stop0: 0xa8482f, core: 0x6a6e75 },
+  Classic:  { base: 0xb04a3f, stop0: 0xb04a3f, core: 0x57241f }
+};
+let curPal = 'Contrast';
+HSTOPS[0][1].set(PALS.Contrast.stop0);
+function applyPalette(){
+  const P = PALS[curPal]; ANBASE.set(P.base); HSTOPS[0][1].set(P.stop0);
+  if (current && current.core) current.core.material.color.set(P.core);
+  const b = document.getElementById('palBtn'); if (b) b.textContent = 'Colors: ' + curPal;
+}
+let showAnat = true;
+let skinGlass = false;
+const SKINU = { value: 0 };
+function skinFx(o, muscleOnly){
+  if (!o.isSkinnedMesh || !/^Body/.test(o.name)) { if (/^Shorts/.test(o.name + (o.parent ? o.parent.name : ''))) o.visible = !muscleOnly; return; }
+  const g = o.geometry;
+  if (!g.attributes.skinA) {
+    const names = o.skeleton.bones.map(b => b.name), keep = names.map(n => /Neck|Hand|Thumb|Index|Middle|Ring|Pinky|Foot|Toe/.test(n));
+    const si = g.attributes.skinIndex, sw = g.attributes.skinWeight, a = new Float32Array(si.count);
+    for (let i = 0; i < si.count; i++) { let k = 0; for (let j = 0; j < 4; j++) if (keep[si.getComponent(i, j)]) k += sw.getComponent(i, j); { const t = Math.min(1, Math.max(0, (Math.min(1, k) - 0.55) / 0.35)); a[i] = t * t * (3 - 2 * t); } }
+    g.setAttribute('skinA', new THREE.BufferAttribute(a, 1));
+  }
+  const m = o.material;
+  if (!m.userData.skinPatched) {
+    m.userData.skinPatched = true;
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uMO = SKINU;
+      sh.vertexShader = 'attribute float skinA; varying float vSkinA;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vSkinA = skinA;');
+      sh.fragmentShader = 'uniform float uMO; varying float vSkinA;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', 'diffuseColor.a *= mix(1.0, vSkinA, uMO);\n#include <opaque_fragment>');
+    };
+    m.needsUpdate = true;
+  }
+  SKINU.value = muscleOnly ? 1 : 0;
+  if (muscleOnly) { m.opacity = 1; m.transparent = true; m.depthWrite = false; }
+}
+function coreFx(show){
+  if (!current) return;
+  if (!current.core) {
+    let body = null; current.model.traverse(o => { if (o.isSkinnedMesh && /^Body/.test(o.name)) body = o; });
+    if (!body) return;
+    const g0 = body.geometry;
+    if (!g0.attributes.coreHide) {
+      const nm = body.skeleton.bones.map(b => b.name), kp = nm.map(n => /Head|Neck|Hand|Thumb|Index|Middle|Ring|Pinky|Foot|Toe/.test(n));
+      const si = g0.attributes.skinIndex, sw = g0.attributes.skinWeight, a = new Float32Array(si.count);
+      for (let i = 0; i < si.count; i++) { let k = 0; for (let j = 0; j < 4; j++) if (kp[si.getComponent(i, j)]) k += sw.getComponent(i, j); a[i] = Math.min(1, k); }
+      g0.setAttribute('coreHide', new THREE.BufferAttribute(a, 1));
+    }
+    const mat = new THREE.MeshStandardMaterial({ color: 0x57241f, roughness: 0.7, metalness: 0 });
+    mat.onBeforeCompile = sh => {
+      sh.vertexShader = 'attribute float coreHide; varying float vSkinA2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed -= normal * 0.045; vSkinA2 = coreHide;');
+      sh.fragmentShader = 'varying float vSkinA2;\n' + sh.fragmentShader.replace('void main() {', 'void main() {\n if (vSkinA2 > 0.5) discard;');
+    };
+    const c = new THREE.SkinnedMesh(body.geometry, mat); c.bind(body.skeleton, body.bindMatrix); c.frustumCulled = false; c.name = 'CORE'; c.castShadow = false;
+    body.parent.add(c); current.core = c; c.material.color.set(PALS[curPal].core);
+  }
+  current.core.visible = show;
+}
+function headFx(show){
+  if (!current) return;
+  let hb = null; current.model.traverse(o => { if (!o.isMesh && /Head$/.test(o.name)) hb = o; });
+  if (!hb) return;
+  if (!current.headMesh) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), new THREE.MeshStandardMaterial({ color: 0x857f7c, roughness: 0.6, metalness: 0 }));
+    m.scale.set(0.076, 0.108, 0.096); m.position.set(0, 0.04, -0.005); m.castShadow = true; hb.add(m); current.headMesh = m;
+    const prof = [[0.058,-0.075],[0.050,-0.055],[0.043,-0.02],[0.041,0.02],[0.043,0.05]].map(p => new THREE.Vector2(p[0], p[1]));
+    const nk = new THREE.Mesh(new THREE.LatheGeometry(prof, 28), m.material.clone());
+    nk.material.side = THREE.DoubleSide; nk.material.color.set(0x7a7471);
+    nk.position.set(0, -0.02, -0.012); nk.scale.set(1.12, 1, 0.98); nk.castShadow = true; hb.add(nk); current.neckMesh = nk;
+  }
+  current.headMesh.visible = show; if (current.neckMesh) current.neckMesh.visible = show;
+}
+function setAnatomy(on){
+  showAnat = on;
+  if (!current) return;
+  current.anat.forEach(a => a.mesh.visible = on); headFx(on && !skinGlass); coreFx(on);
+  current.model.traverse(o => { if (/^Eyes/.test(o.name)) o.visible = !on; });
+  current.model.traverse(o => { if (o.isMesh && /^Shoes/.test(o.parent ? o.parent.name : '') && o.material && o.material.color) {
+    if (on && o.userData.sh0 === undefined) { o.userData.sh0 = o.material.color.getHex(); o.material.color.multiplyScalar(0.22); }
+    else if (!on && o.userData.sh0 !== undefined) { o.material.color.set(o.userData.sh0); o.userData.sh0 = undefined; } } });
+  current.model.traverse(o => { if (o.isMesh && !o.name.startsWith('AN_') && !/^(Body|Shorts|Eyes|Shoes)/.test(o.name + (o.parent ? o.parent.name : '')) && o.material && o.material.color) {
+    const c = o.material.color;
+    if (on && o.userData.eq0 === undefined && c.r > 0.35 && c.r > 1.5 * c.g) { o.userData.eq0 = c.getHex(); c.set(0x1b1d21); if (o.material.emissive) o.material.emissive.set(0x000000); }
+    else if (!on && o.userData.eq0 !== undefined) { c.set(o.userData.eq0); o.userData.eq0 = undefined; } } });
+  current.model.traverse(o => { if (o.isMesh && !o.name.startsWith('AN_') && o.material && /^(Body|Shorts)/.test(o.name + (o.parent ? o.parent.name : ''))) {
+    o.material.transparent = on; o.material.opacity = on ? (skinGlass ? 0.32 : 1) : 1; skinFx(o, on && !skinGlass); if (/^Body/.test(o.name)) { if (on) { if (o.userData.c0 === undefined) o.userData.c0 = o.material.color.getHex(); o.material.color.set(0x34322f); } else if (o.userData.c0 !== undefined) o.material.color.set(o.userData.c0); } o.material.depthWrite = !on; o.material.needsUpdate = true; } });
+}
+function setMode(m){
+  skinGlass = m === 'xray';
+  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  setAnatomy(m !== 'skin'); setView(curView);
+}
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.getElementById('palBtn').onclick = () => { curPal = curPal === 'Contrast' ? 'Classic' : 'Contrast'; applyPalette(); };
+let showThru = true;
+function paintAnat(pulse){
+  if (!current) return;
+  for (const a of current.anat) {
+    const w = hiMap.get(a.id) || 0;
+    const b0 = ANBASE.clone().offsetHSL(0, 0, a.tint || 0);
+    { const nm = a.mesh.name; if (/^AN_other_patella_/.test(nm)) b0.set(0x98938a); else if (/^AN_other_(quad|patellar)tendon_/.test(nm)) b0.set(0x8a867e); else if (/^AN_other_retinaculum_/.test(nm)) b0.set(0x8e9399); }
+    if (w >= 0.6 && showThru && a.mesh.isSkinnedMesh && !a.ghost) {
+      const gm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.30, depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false, side: THREE.FrontSide });
+      const g = new THREE.SkinnedMesh(a.mesh.geometry, gm); g.bind(a.mesh.skeleton, a.mesh.bindMatrix); g.frustumCulled = false; g.renderOrder = 6; g.castShadow = false;
+      a.mesh.parent.add(g); a.ghost = g;
+    }
+    if (a.ghost) { a.ghost.visible = showThru && a.mesh.visible && w >= 0.6; if (a.ghost.visible) a.ghost.material.color.copy(heat(w)); }
+    if (w > 0) {
+      const p = w > 0.6 ? pulse : 1, h = heat(w);
+      a.mesh.material.color.copy(b0).lerp(h, Math.min(1, 0.15 + w * 1.15));
+      a.mesh.material.emissive.copy(h).multiplyScalar((0.04 + 0.62 * w) * p);
+    } else { a.mesh.material.color.copy(b0); a.mesh.material.emissive.copy(b0).multiplyScalar(0.09); }
+  }
+}
+function srgb(l){ return l <= 0.0031308 ? 12.92*l : 1.055*Math.pow(l, 1/2.4) - 0.055; }
+function prepBody(mesh){
+  const c = mesh.geometry.attributes.color; if (!c) return;
+  const n = c.count, ids = new Uint8Array(n), soft = new Float32Array(n), base = mesh.material.color.clone();
+  for (let i = 0; i < n; i++) { ids[i] = Math.round(c.getX(i) * 32); soft[i] = c.getY(i) || 1; }
+  const col = new Float32Array(n*3);
+  for (let i = 0; i < n; i++) { col[i*3] = base.r; col[i*3+1] = base.g; col[i*3+2] = base.b; }
+  mesh.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  mesh.material = mesh.material.clone(); mesh.material.vertexColors = true; mesh.material.color.set(0xffffff);
+  bodies.push({ mesh, ids, soft, base, col });
+}
+function paintMuscles(pulse){
+  for (const b of bodies) {
+    const { ids, soft, base, col } = b;
+    for (let i = 0; i < ids.length; i++) {
+      const w = hiMap.get(ids[i]) || 0;
+      const f = w ? Math.min(1, 0.55 + w) * (w > 0.6 ? 0.8 + 0.2 * pulse : 1) * soft[i] : 0;
+      const t = w ? heat(w) : base;
+      col[i*3] = base.r + (t.r - base.r)*f; col[i*3+1] = base.g + (t.g - base.g)*f; col[i*3+2] = base.b + (t.b - base.b)*f;
+    }
+    b.mesh.geometry.attributes.color.needsUpdate = true;
+  }
+}
+let mixer, action, clip, clips = [], height = 1.8, playing = true, speed = 1, scrubbing = false;
+const clock = new THREE.Clock();
+
+function resize(){ const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); camera.aspect = w/h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+const SIDEROT = { 'High-to-Low Cable Fly': 0.55, 'Low-to-High Cable Fly': 0.55 };
+const TARGET = { 'Incline Treadmill Walk': [0, 0.62, 0], 'Sled Drag': [0, 0.36, 0.15], 'Leg Press': [0, 0.3, -0.45] };
+const FRAMEK = { 'Stair Master': 1.45, 'Incline Treadmill Walk': 1.0, 'Sled Drag': 1.7, 'Ab Wheel Rollout': 0.5, 'Hip Thrust': 0.75, 'Decline Weighted Sit-up': 0.8, 'Flat DB Press': 0.7 };
+function setView(v){
+  curView = v;
+  const k = (current && FRAMEK[current.lname]) || 1, d = height * 2.05 * (0.85 + 0.15 * k), y = height * 0.55 * k;
+  const sr = (v === 'side' && current && SIDEROT[current.lname]) || 0;
+  const pos = { front:[0, y, d], side:[d*Math.cos(sr), y, -d*Math.sin(sr)], angle:[d*0.72, y + 0.2, d*0.72], back:[0, y, -d] }[v];
+  const tg = (current && TARGET[current.lname]) || null; const tz = tg ? tg[2] : 0; camera.position.set(pos[0], pos[1], pos[2] + tz); controls.target.set(0, tg ? height*tg[1] : height*0.5*k, tz); controls.update();
+  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+}
+document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
+
+const fetchGz = u => fetch(u).then(r => r.text()).then(t => new Response(new Blob([Uint8Array.from(atob(t.trim()), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+let basePromise = null;
+function getBase() { return basePromise || (basePromise = fetchGz('g/_base.txt').then(buf => new Promise((res, rej) => new GLTFLoader().parse(buf, '', g => { const meshes = []; g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); }); res(meshes); }, rej)))); }
+function attachBase(model, meshes) {
+  const nodes = {}; model.traverse(o => { if (o.name && !nodes[o.name]) nodes[o.name] = o; });
+  const skCache = new Map(), grps = new Map();
+  for (const src of meshes) {
+    let sk = skCache.get(src.skeleton);
+    if (!sk) { sk = new THREE.Skeleton(src.skeleton.bones.map(b => nodes[b.name]), src.skeleton.boneInverses.map(m => m.clone())); skCache.set(src.skeleton, sk); }
+    const m = new THREE.SkinnedMesh(src.geometry.clone(), Array.isArray(src.material) ? src.material.map(x => x.clone()) : src.material.clone()); m.name = src.name; m.userData = JSON.parse(JSON.stringify(src.userData || {}));
+    m.position.copy(src.position); m.quaternion.copy(src.quaternion); m.scale.copy(src.scale); let host = model; if (src.parent && src.parent.type !== 'Scene' && src.parent.name) { host = grps.get(src.parent.name); if (!host) { host = new THREE.Group(); host.name = src.parent.name; host.position.copy(src.parent.position); host.quaternion.copy(src.parent.quaternion); host.scale.copy(src.parent.scale); model.add(host); grps.set(src.parent.name, host); } } host.add(m); m.updateMatrixWorld(true); m.bind(sk, src.bindMatrix.clone());
+  }
+}
+const LIFTS = [...document.querySelectorAll('script[data-lift]')].map(s => ({ name: s.dataset.lift, el: s }));
+const cache = {}; let current = null;
+function loadLift(i){
+  const L = LIFTS[i];
+  if (cache[L.name]) return Promise.resolve(cache[L.name]);
+  const getBuf = L.el.dataset.src ? fetch(L.el.dataset.src).then(r => r.text()).then(t => new Response(new Blob([Uint8Array.from(atob(t.trim()), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : Promise.resolve(Uint8Array.from(atob(L.el.textContent.trim()), c => c.charCodeAt(0)).buffer);
+  return Promise.all([getBuf, getBase()]).then(([buf, base]) => new Promise((res, rej) => new GLTFLoader().parse(buf, '', gltf => {
+    attachBase(gltf.scene, base);
+    const model = gltf.scene, bl = [], fade = [], anat = [];
+    model.traverse(o => { if (o.isMesh && o.name.startsWith('AN_')) { const slug = ANSLUGS.find(k => o.name.startsWith('AN_'+k+'_')); o.frustumCulled = false; o.castShadow = false; o.visible = false; o.material = new THREE.MeshStandardMaterial({ color: ANBASE.clone(), roughness: 0.78, metalness: 0.0, side: THREE.DoubleSide }); o.material.onBeforeCompile = sh => {
+        sh.vertexShader = 'varying vec3 vOP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vOP = position;');
+        const NZ = `varying vec3 vOP;
+float h31(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h31(i), h31(i + vec3(1,0,0)), f.x), mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float fiberH(vec3 p){ return 0.6 * vn(p * vec3(110.0, 22.0, 110.0)) + 0.4 * vn(p * 55.0); }
+`;
+        sh.fragmentShader = NZ + sh.fragmentShader
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+ { float pw = length(fwidth(vOP)); float fa = 1.0 - smoothstep(0.0012, 0.004, pw); float hh = fiberH(vOP) * fa; vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition);
+   vec3 R1 = cross(q1, normal), R2 = cross(normal, q0); float det = dot(q0, R1);
+   vec3 grad = sign(det) * (dFdx(hh) * R1 + dFdy(hh) * R2);
+   normal = normalize(abs(det) * normal - 0.0009 * grad / max(length(q0) + length(q1), 1e-5) * 0.0 - 0.10 * grad); }`)
+          .replace('#include <opaque_fragment>', 'float rimA = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.0); float cav = smoothstep(0.02, 0.22, length(fwidth(normalize(vNormal)))); outgoingLight *= (1.0 - 0.28 * rimA) * (1.0 - 0.22 * cav);\n#include <opaque_fragment>');
+      }; let hh = 0; for (const ch of o.name) hh = (hh * 31 + ch.charCodeAt(0)) >>> 0; anat.push({ mesh: o, id: ANID[slug] || 0, tint: ((hh % 9) - 4) * 0.011 }); return; } if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (o.geometry.attributes.color) { prepBody(o); bl.push(bodies.pop()); } else if (/^Col|^Cable(Stack|Top|Column)|^TopArm|^Arm$|^PulleyArm|^PulleyPost|^FrontWheel|^BenchBack|^BackPad/.test(o.name) || /^Col/.test(o.parent && o.parent.name || '')) { o.material = o.material.clone(); o.material.transparent = true; fade.push(o); } } });
+    const box = new THREE.Box3(); model.traverse(o => { if (o.isSkinnedMesh) box.expandByObject(o); });
+    const all = new THREE.Box3().setFromObject(model);
+    model.position.y -= all.min.y;
+    const occ = []; model.updateMatrixWorld(true); const sb = new THREE.Box3(); model.traverse(o => { if (o.isSkinnedMesh) sb.expandByObject(o); });
+    model.traverse(o => { if (!o.isMesh || o.isSkinnedMesh || o.name.startsWith('AN_')) return; const bb = new THREE.Box3().setFromObject(o), sz = bb.getSize(new THREE.Vector3()); const vol = sz.x*sz.y*sz.z; if (/Pad/.test(o.name) && !fade.includes(o)) return; if (vol > 0.01 || (Math.max(sz.x, sz.y, sz.z) > 0.5 && !/^Cylinder|^Bar|^Plate|^Dumbbell|^DB|^Rope|^Handle|^Mat|^Floor/.test(o.name)) || fade.includes(o)) { if (!fade.includes(o)) { o.material = o.material.clone(); o.material.transparent = true; } occ.push({ o, bb, op: 1 }); } });
+    const eq = []; model.traverse(o => { if (!o.isMesh || o.name.startsWith('AN_')) return; const nm = o.name + '|' + (o.parent ? o.parent.name : ''); if (/^(Body|Eyes|Shoes|Shorts|Alpha_|CORE|Hair|Eyebrow|Eyelash|Teeth|Tongue)/.test(o.name) || /Eyes|Shoes|Shorts/.test(o.parent ? o.parent.name : '')) return; if (!o.userData._m) { o.material = o.material.clone(); o.userData._m = 1; } o.material.transparent = true; eq.push(o); });
+    const entry = { lname: L.name, occ, eq, sbc: sb.getCenter(new THREE.Vector3()), model, fade, anat, bodies: bl, clip: new THREE.AnimationClip(L.name, -1, gltf.animations.flatMap(a => a.tracks)), mixer: new THREE.AnimationMixer(model), height: Math.max(1.4, all.max.y - all.min.y) };
+    cache[L.name] = entry; res(entry);
+  }, rej)));
+}
+const picker = document.getElementById('picker');
+LIFTS.forEach((L, i) => { const b = document.createElement('button'); b.textContent = L.name; b.onclick = () => pick(i); picker.appendChild(b); });
+let curView = 'angle';
+const DEFAULT_VIEW = { 'Stair Master':'side', 'Triceps Pushdown':'angle', 'Lat Pulldown':'back', 'Neutral Grip Lat Pulldown':'back', 'Single Arm Lat Pulldown':'back', 'Straight Arm Pulldown':'back', 'Seated Cable Row':'back', 'Barbell Row':'back', 'Pull-Up':'back', 'Rear Delt Fly':'back', 'Face Pull':'back', 'Machine Shrug':'back', 'Lat-Bias Chest Supported Row':'back', 'Chest Supported Row (Mid Back)':'back', 'Lateral Raise':'front', 'Incline DB Press':'angle' };
+async function pick(i){
+  const L = LIFTS[i]; let e;
+  try { e = await loadLift(i); } catch (err) { status.innerHTML = 'Could not load the model. <button id="retry" style="margin-left:6px">Retry</button>'; document.getElementById('retry').onclick = () => pick(i); console.error(err); return; }
+  if (current) scene.remove(current.model);
+  current = e; scene.add(e.model); bodies = e.bodies; mixer = e.mixer; clip = e.clip; height = e.height;
+  mixer.stopAllAction(); action = mixer.clipAction(clip); action.reset().play();
+  document.querySelectorAll('#picker button').forEach((b, j) => b.classList.toggle('on', j === i));
+  const ab = document.querySelector('#picker button.on'); if (ab && ab.scrollIntoView) ab.scrollIntoView({ inline: 'center', block: 'nearest' });
+  const m = MUSCLES[L.name] || [[],[]];
+  hiMap = new Map();
+  const roles = ROLES[L.name] || {};
+  Object.entries(roles).forEach(([x, w]) => (REGION[x]||[]).forEach(id => hiMap.set(id, Math.max(w, hiMap.get(id) || 0))));
+  paintMuscles(1);
+  document.getElementById('muscles').innerHTML = '<b>Muscles worked</b>' + Object.entries(roles).sort((a, b) => b[1] - a[1]).map(([x, w]) => { const h = '#' + heat(w).getHexString(); return '<span class="r">' + x + '<i style="width:' + Math.round(8 + 92 * w) + '%;background:' + h + '"></i></span>'; }).join('');
+  setView(DEFAULT_VIEW[L.name] || curView);
+  setAnatomy(showAnat);
+  if (status.isConnected) status.remove();
+}
+window.pickLift = pick;
+window.__v = { get scene(){ return scene; }, get current(){ return current; } };
+{ const want = new URLSearchParams(location.search).get('lift'); const wi = want ? LIFTS.findIndex(l => l.name === want) : -1; pick(wi >= 0 ? wi : 0); }
+window.addEventListener('message', ev => { if (ev.origin !== location.origin || !ev.data || typeof ev.data.lift !== 'string') return; const k = LIFTS.findIndex(l => l.name === ev.data.lift); if (k >= 0) pick(k); });
+const playBtn = document.getElementById('play');
+playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? 'Pause' : 'Play'; };
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
+  speed = +b.dataset.speed;
+  document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
+});
+const scrub = document.getElementById('scrub'), frameEl = document.getElementById('frame');
+scrub.addEventListener('pointerdown', () => scrubbing = true);
+addEventListener('pointerup', () => scrubbing = false);
+scrub.addEventListener('input', () => { if (!clip) return; action.time = clip.duration * scrub.value/1000; mixer.update(0); });
+addEventListener('keydown', e => { if (e.code === 'Space' && !/^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); playBtn.click(); } });
+
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (mixer && playing && !scrubbing) mixer.update(dt * speed);
+  if (clip) {
+    const t = action.time % clip.duration;
+    if (!scrubbing) scrub.value = Math.round(t / clip.duration * 1000);
+    frameEl.textContent = t.toFixed(2) + ' s';
+  }
+  if (showMuscles && bodies.length) paintMuscles(playBtn.textContent === 'Pause' ? 0.72 + 0.28*Math.sin(clock.elapsedTime*3) : 1);
+  if (showAnat) paintAnat(playBtn.textContent === 'Pause' ? 0.72 + 0.28*Math.sin(clock.elapsedTime*3) : 1);
+  if (current && current.occ) { const tp = current.sbc.clone(); const dir = tp.clone().sub(camera.position), dist = dir.length(); dir.normalize(); const ray = new THREE.Ray(camera.position.clone(), dir), hit = new THREE.Vector3(); const front = curView === 'front' || (showAnat && curView === 'back');
+    for (const c of current.occ) { const sz_ = c.bb.getSize(new THREE.Vector3()), thin = Math.min(sz_.x, sz_.y, sz_.z) < 0.12; const bx = c.bb.clone().expandByScalar(thin ? 0.2 : -0.02); const hitIt = ray.intersectBox(bx, hit) && hit.distanceTo(camera.position) < dist - 0.05; const want = (front && current.fade.includes(c.o)) || hitIt ? 0.12 : 1; c.op += (want - c.op) * 0.25; c.o.material.opacity = c.op; c.o.material.depthWrite = c.op > 0.6; } }
+  if (current && current.eq) { const want = EQ_MODES[eqIdx], ghost = want === 'ghost' || (want === 'auto' && (curView === 'side' || /Treadmill|Stair/.test(current.lname || ''))), hide = want === 'hidden';
+    for (const o of current.eq) { o.visible = !hide; if (ghost) { o.material.opacity = 0.13; o.material.depthWrite = false; } else if (!(current.occ && current.occ.some(c => c.o === o))) { o.material.opacity = 1; o.material.depthWrite = true; } } }
+  fillL.position.copy(camera.position).add(new THREE.Vector3(0, 0.6, 0)); controls.update(); renderer.render(scene, camera);
+});
+const EQ_MODES = ['auto', 'solid', 'ghost', 'hidden']; let eqIdx = 0;
+document.getElementById('thruBtn').onclick = e => { showThru = !showThru; e.target.textContent = 'Through: ' + (showThru ? 'On' : 'Off'); };
+document.getElementById('eqBtn').onclick = e => { eqIdx = (eqIdx + 1) % 4; e.target.textContent = 'Equip: ' + EQ_MODES[eqIdx][0].toUpperCase() + EQ_MODES[eqIdx].slice(1); };
+document.getElementById('muscles').addEventListener('click', e => { if (e.target.closest('b')) document.getElementById('muscles').classList.toggle('col'); });
+if (innerWidth < 560) document.getElementById('muscles').classList.add('col');
+</script>
+<button id="palBtn" title="Switch muscle colors" style="position:absolute;right:10px;bottom:58px">Colors: Contrast</button>
+<div class="credit">Illustrative emphasis, not EMG. Anatomy: <a href="https://github.com/Charleeh/ecorche" target="_blank" rel="noopener">&Eacute;corch&eacute;</a> (Charleeh) from BodyParts3D (DBCLS) &amp; <a href="https://www.z-anatomy.com" target="_blank" rel="noopener">Z-Anatomy</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>, modified. Body: MPFB.</div>
+</body>
+</html>
