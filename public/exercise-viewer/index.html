@@ -209,6 +209,17 @@ const MUSCLES = {
 const REGION = { 'Upper chest':[1], 'Chest':[2], 'Front delts':[3], 'Side delts':[4], 'Rear delts':[5], 'Delts':[3,4,5], 'Shoulders':[3,4,5],
   'Biceps':[6], 'Triceps':[7], 'Forearms':[8], 'Brachialis':[19], 'Traps':[9], 'Upper back':[9,10], 'Lats':[11], 'Abs':[12], 'Core':[12],
   'Lower back':[13], 'Back':[10,13], 'Glutes':[14], 'Quads':[15], 'Quadriceps':[15], 'Hamstrings':[16], 'Adductors':[17], 'Calves':[18] };
+// Finer anatomy regions (muscle meshes only; Body mode keeps the coarse regions above).
+// ids: 20 glute med, 21 gastrocnemius, 22 soleus, 23 TFL + sartorius, 24 rectus femoris
+const REGION_A = Object.assign({}, REGION, { 'Glutes':[14,20], 'Calves':[18,21,22], 'Quads':[15,24], 'Quadriceps':[15,24],
+  'Glute max':[14], 'Glute med':[20], 'Gastrocnemius':[21], 'Soleus':[22], 'Hip flexors':[23,24], 'TFL':[23] });
+const FINE = {
+  'Hip Abductor Machine': {'Glute med':1,'TFL':0.5,'Glute max':0.35},
+  'Seated Calf Raise': {'Soleus':1,'Gastrocnemius':0.35},
+  'Standing Calf Raise': {'Gastrocnemius':1,'Soleus':0.6},
+  'Hanging Leg Raise': {'Abs':1,'Hip flexors':0.6,'Forearms':0.2},
+  'Decline Weighted Sit-up': {'Abs':1,'Hip flexors':0.6}
+};
 const HOT = new THREE.Color(0xff5a2a), WARM = new THREE.Color(0xffc49a);
 const ROLES = {
   'Incline DB Press': {'Upper chest':1,'Front delts':.72,'Triceps':.55,'Chest':.45,'Abs':.12},
@@ -267,7 +278,7 @@ const ROLES = {
 let HSTOPS = [[0, 0xb04a3f], [0.12, 0xc24a38], [0.35, 0xcc5544], [0.58, 0xf59e42], [0.82, 0xffc247], [1, 0xffd54a]].map(([w, c]) => [w, new THREE.Color(c)]);
 const _hc = new THREE.Color();
 function heat(w){ for (let i = 1; i < HSTOPS.length; i++) if (w <= HSTOPS[i][0]) { const [a, ca] = HSTOPS[i-1], [b, cb] = HSTOPS[i]; return _hc.copy(ca).lerp(cb, (w - a) / (b - a)); } return _hc.copy(HSTOPS[HSTOPS.length-1][1]); }
-let bodies = [], showMuscles = true, hiMap = new Map(), bodyDirty = true;
+let bodies = [], showMuscles = true, hiMap = new Map(), hiA = new Map(), bodyDirty = true;
 const ANSLUGS = ['forearms','brachialis','upper_chest','chest','front_delts','side_delts','rear_delts','biceps','triceps','traps','upper_back','lats','abs','lower_back','glutes','quads','hamstrings','adductors','calves'];
 const ANID = { forearms:8, brachialis:19, upper_chest:1, chest:2, front_delts:3, side_delts:4, rear_delts:5, biceps:6, triceps:7, traps:9, upper_back:10, lats:11, abs:12, lower_back:13, glutes:14, quads:15, hamstrings:16, adductors:17, calves:18 };
 const ANBASE = new THREE.Color(0x80858c);
@@ -368,11 +379,12 @@ document.getElementById('palBtn').onclick = () => { curPal = curPal === 'Contras
 let showThru = !EMB;
 { const tb = document.getElementById('thruBtn'); if (tb) tb.textContent = 'Through: ' + (showThru ? 'On' : 'Off'); }
 let palVer = 0;
+function a_dirty(){ if (current) current.anat.forEach(a => { a._k = null; }); }
 const _b0 = new THREE.Color();
 function paintAnat(pulse){
   if (!current) return;
   for (const a of current.anat) {
-    const w = hiMap.get(a.id) || 0;
+    const w = hiA.get(a.id) || 0;
     const key = w + '|' + palVer + '|' + showThru;
     if (w <= 0.6 && a._k === key && !(a.ghost && a.ghost.visible)) continue;
     a._k = key;
@@ -487,7 +499,7 @@ float fiberH(vec3 p){ return 0.6 * vn(p * vec3(110.0, 22.0, 110.0)) + 0.4 * vn(p
    vec3 grad = sign(det) * (dFdx(hh) * R1 + dFdy(hh) * R2);
    normal = normalize(abs(det) * normal - 0.0009 * grad / max(length(q0) + length(q1), 1e-5) * 0.0 - 0.10 * grad); }`)
           .replace('#include <opaque_fragment>', 'float rimA = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.0); float cav = smoothstep(0.02, 0.22, length(fwidth(normalize(vNormal)))); outgoingLight *= (1.0 - 0.28 * rimA) * (1.0 - 0.22 * cav);\n#include <opaque_fragment>');
-      }; let hh = 0; for (const ch of o.name) hh = (hh * 31 + ch.charCodeAt(0)) >>> 0; anat.push({ mesh: o, id: ANID[slug] || 0, tint: ((hh % 9) - 4) * 0.011 }); return; } if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (o.geometry.attributes.color) { prepBody(o); bl.push(bodies.pop()); } else if (/^Col|^Cable(Stack|Top|Column)|^TopArm|^Arm$|^PulleyArm|^PulleyPost|^FrontWheel|^BenchBack|^BackPad/.test(o.name) || /^Col/.test(o.parent && o.parent.name || '')) { o.material = o.material.clone(); o.material.transparent = true; fade.push(o); } } });
+      }; let hh = 0; for (const ch of o.name) hh = (hh * 31 + ch.charCodeAt(0)) >>> 0; let aid = ANID[slug] || 0; if (/glute_med/.test(o.name)) aid = 20; else if (/calf_gas/.test(o.name)) aid = 21; else if (/calf_sol/.test(o.name)) aid = 22; else if (/^AN_other_(tfl|sartorius)_/.test(o.name)) aid = 23; else if (/quad_rf/.test(o.name)) aid = 24; anat.push({ mesh: o, id: aid, tint: ((hh % 9) - 4) * 0.011 }); return; } if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (o.geometry.attributes.color) { prepBody(o); bl.push(bodies.pop()); } else if (/^Col|^Cable(Stack|Top|Column)|^TopArm|^Arm$|^PulleyArm|^PulleyPost|^FrontWheel|^BenchBack|^BackPad/.test(o.name) || /^Col/.test(o.parent && o.parent.name || '')) { o.material = o.material.clone(); o.material.transparent = true; fade.push(o); } } });
     const box = new THREE.Box3(); model.traverse(o => { if (o.isSkinnedMesh) box.expandByObject(o); });
     const all = new THREE.Box3().setFromObject(model);
     model.position.y -= all.min.y;
@@ -514,8 +526,12 @@ async function pick(i){
   hiMap = new Map();
   const roles = ROLES[L.name] || {};
   Object.entries(roles).forEach(([x, w]) => (REGION[x]||[]).forEach(id => hiMap.set(id, Math.max(w, hiMap.get(id) || 0))));
+  hiA = new Map();
+  const rolesA = FINE[L.name] || roles;
+  Object.entries(rolesA).forEach(([x, w]) => (REGION_A[x]||[]).forEach(id => hiA.set(id, Math.max(w, hiA.get(id) || 0))));
+  a_dirty();
   paintMuscles(1);
-  document.getElementById('muscles').innerHTML = '<b>Muscles worked</b>' + Object.entries(roles).sort((a, b) => b[1] - a[1]).map(([x, w]) => { const h = '#' + heat(w).getHexString(); return '<span class="r">' + x + '<i style="width:' + Math.round(8 + 92 * w) + '%;background:' + h + '"></i></span>'; }).join('');
+  document.getElementById('muscles').innerHTML = '<b>Muscles worked</b>' + Object.entries(rolesA).sort((a, b) => b[1] - a[1]).map(([x, w]) => { const h = '#' + heat(w).getHexString(); return '<span class="r">' + x + '<i style="width:' + Math.round(8 + 92 * w) + '%;background:' + h + '"></i></span>'; }).join('');
   setView(DEFAULT_VIEW[L.name] || curView);
   setAnatomy(showAnat);
   if (status.isConnected) status.remove();
