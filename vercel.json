@@ -45,6 +45,15 @@
           "value": "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'"
         }
       ]
+    },
+    {
+      "source": "/exercise-viewer/(g|vendor)/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400"
+        }
+      ]
     }
   ]
 }

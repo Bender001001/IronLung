@@ -42,10 +42,21 @@
   #frame { color:var(--dim); font-variant-numeric:tabular-nums; font-size:13px; min-width:76px; }
   body.embed header, body.embed .picker { display:none; }
   body.embed #stage { min-height:0; }
+  body.embed, html.embed { background:#111113; }
+  body.embed .views { left:8px; right:8px; top:6px; max-width:none; flex-wrap:wrap; justify-content:flex-start; gap:4px; }
+  body.embed .views button { padding:4px 8px; font-size:12px; flex:0 0 auto; }
+  body.embed .muscles { top:70px; left:8px; max-width:170px; padding:6px 8px; }
+  body.embed .credit { bottom:2px; left:8px; max-width:calc(100% - 16px); font-size:8px; }
+  body.embed #palBtn { bottom:22px !important; right:8px !important; padding:3px 8px; font-size:11px; }
+  body.embed .bar { padding:6px 10px calc(14px + env(safe-area-inset-bottom)); gap:6px 10px; flex-wrap:nowrap; }
+  body.embed .bar button { padding:4px 8px; font-size:12px; }
+  body.embed #play { min-width:56px; }
+  body.embed #scrub { min-width:60px; }
+  body.embed #frame { min-width:44px; font-size:11px; }
 </style>
 </head>
 <body>
-<script>if (/[?&]embed\b/.test(location.search)) document.body.className = 'embed';</script>
+<script>if (/[?&]embed\b/.test(location.search)) { document.body.className = 'embed'; document.documentElement.className = 'embed'; }</script>
 <header><h1>IronLog Exercise Viewer</h1><span id="sub">IronLog lifts</span></header>
 <div class="picker" id="picker"></div>
 <div id="stage">
@@ -145,8 +156,9 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 stage.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0f1115);
-scene.fog = new THREE.Fog(0x0f1115, 6, 14);
+const EMB = /[?&]embed\b/.test(location.search), BGC = EMB ? 0x111113 : 0x0f1115;
+scene.background = new THREE.Color(BGC);
+scene.fog = new THREE.Fog(BGC, 6, 14);
 const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -253,7 +265,7 @@ const ROLES = {
 let HSTOPS = [[0, 0xb04a3f], [0.12, 0xc24a38], [0.35, 0xcc5544], [0.58, 0xf59e42], [0.82, 0xffc247], [1, 0xffd54a]].map(([w, c]) => [w, new THREE.Color(c)]);
 const _hc = new THREE.Color();
 function heat(w){ for (let i = 1; i < HSTOPS.length; i++) if (w <= HSTOPS[i][0]) { const [a, ca] = HSTOPS[i-1], [b, cb] = HSTOPS[i]; return _hc.copy(ca).lerp(cb, (w - a) / (b - a)); } return _hc.copy(HSTOPS[HSTOPS.length-1][1]); }
-let bodies = [], showMuscles = true, hiMap = new Map();
+let bodies = [], showMuscles = true, hiMap = new Map(), bodyDirty = true;
 const ANSLUGS = ['forearms','brachialis','upper_chest','chest','front_delts','side_delts','rear_delts','biceps','triceps','traps','upper_back','lats','abs','lower_back','glutes','quads','hamstrings','adductors','calves'];
 const ANID = { forearms:8, brachialis:19, upper_chest:1, chest:2, front_delts:3, side_delts:4, rear_delts:5, biceps:6, triceps:7, traps:9, upper_back:10, lats:11, abs:12, lower_back:13, glutes:14, quads:15, hamstrings:16, adductors:17, calves:18 };
 const ANBASE = new THREE.Color(0x80858c);
@@ -264,7 +276,7 @@ const PALS = {
 let curPal = 'Contrast';
 HSTOPS[0][1].set(PALS.Contrast.stop0);
 function applyPalette(){
-  const P = PALS[curPal]; ANBASE.set(P.base); HSTOPS[0][1].set(P.stop0);
+  palVer++; bodyDirty = true; const P = PALS[curPal]; ANBASE.set(P.base); HSTOPS[0][1].set(P.stop0);
   if (current && current.core) current.core.material.color.set(P.core);
   const b = document.getElementById('palBtn'); if (b) b.textContent = 'Colors: ' + curPal;
 }
@@ -310,7 +322,7 @@ function coreFx(show){
       sh.vertexShader = 'attribute float coreHide; varying float vSkinA2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed -= normal * 0.045; vSkinA2 = coreHide;');
       sh.fragmentShader = 'varying float vSkinA2;\n' + sh.fragmentShader.replace('void main() {', 'void main() {\n if (vSkinA2 > 0.5) discard;');
     };
-    const c = new THREE.SkinnedMesh(body.geometry, mat); c.bind(body.skeleton, body.bindMatrix); c.frustumCulled = false; c.name = 'CORE'; c.castShadow = false;
+    const c = new THREE.SkinnedMesh(body.geometry, mat); c.bind(body.skeleton, body.bindMatrix); c.bindMatrixInverse.copy(body.bindMatrixInverse); c.frustumCulled = false; c.name = 'CORE'; c.castShadow = false;
     body.parent.add(c); current.core = c; c.material.color.set(PALS[curPal].core);
   }
   current.core.visible = show;
@@ -347,20 +359,26 @@ function setAnatomy(on){
 function setMode(m){
   skinGlass = m === 'xray';
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
-  setAnatomy(m !== 'skin'); setView(curView);
+  bodyDirty = true; setAnatomy(m !== 'skin'); setView(curView);
 }
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 document.getElementById('palBtn').onclick = () => { curPal = curPal === 'Contrast' ? 'Classic' : 'Contrast'; applyPalette(); };
-let showThru = true;
+let showThru = !EMB;
+{ const tb = document.getElementById('thruBtn'); if (tb) tb.textContent = 'Through: ' + (showThru ? 'On' : 'Off'); }
+let palVer = 0;
+const _b0 = new THREE.Color();
 function paintAnat(pulse){
   if (!current) return;
   for (const a of current.anat) {
     const w = hiMap.get(a.id) || 0;
-    const b0 = ANBASE.clone().offsetHSL(0, 0, a.tint || 0);
+    const key = w + '|' + palVer + '|' + showThru;
+    if (w <= 0.6 && a._k === key && !(a.ghost && a.ghost.visible)) continue;
+    a._k = key;
+    const b0 = _b0.copy(ANBASE).offsetHSL(0, 0, a.tint || 0);
     { const nm = a.mesh.name; if (/^AN_other_patella_/.test(nm)) b0.set(0x98938a); else if (/^AN_other_(quad|patellar)tendon_/.test(nm)) b0.set(0x8a867e); else if (/^AN_other_retinaculum_/.test(nm)) b0.set(0x8e9399); }
     if (w >= 0.6 && showThru && a.mesh.isSkinnedMesh && !a.ghost) {
       const gm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.30, depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false, side: THREE.FrontSide });
-      const g = new THREE.SkinnedMesh(a.mesh.geometry, gm); g.bind(a.mesh.skeleton, a.mesh.bindMatrix); g.frustumCulled = false; g.renderOrder = 6; g.castShadow = false;
+      const g = new THREE.SkinnedMesh(a.mesh.geometry, gm); g.bind(a.mesh.skeleton, a.mesh.bindMatrix); g.bindMatrixInverse.copy(a.mesh.bindMatrixInverse); g.frustumCulled = false; g.renderOrder = 6; g.castShadow = false;
       a.mesh.parent.add(g); a.ghost = g;
     }
     if (a.ghost) { a.ghost.visible = showThru && a.mesh.visible && w >= 0.6; if (a.ghost.visible) a.ghost.material.color.copy(heat(w)); }
@@ -413,17 +431,33 @@ function setView(v){
 }
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
 
-const fetchGz = u => fetch(u).then(r => r.text()).then(t => new Response(new Blob([Uint8Array.from(atob(t.trim()), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+const b64 = t => { const bin = atob(t.trim()), n = bin.length, u = new Uint8Array(n); for (let i = 0; i < n; i++) u[i] = bin.charCodeAt(i); return u; };
+const fetchGz = u => fetch(u).then(r => r.text()).then(t => new Response(new Blob([b64(t)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 let basePromise = null;
 function getBase() { return basePromise || (basePromise = fetchGz('g/_base.txt').then(buf => new Promise((res, rej) => new GLTFLoader().parse(buf, '', g => { const meshes = []; g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); }); res(meshes); }, rej)))); }
 function attachBase(model, meshes) {
   const nodes = {}; model.traverse(o => { if (o.name && !nodes[o.name]) nodes[o.name] = o; });
   const skCache = new Map(), grps = new Map();
+  let shared = null, sharedIbm = null;
   for (const src of meshes) {
-    let sk = skCache.get(src.skeleton);
-    if (!sk) { sk = new THREE.Skeleton(src.skeleton.bones.map(b => nodes[b.name]), src.skeleton.boneInverses.map(m => m.clone())); skCache.set(src.skeleton, sk); }
+    let sk = skCache.get(src.skeleton), extra = null;
+    if (!sk) {
+      const names = src.skeleton.bones.map(b => b.name);
+      if (!shared) {
+        shared = new THREE.Skeleton(src.skeleton.bones.map(b => nodes[b.name]), src.skeleton.boneInverses.map(m => m.clone()));
+        sharedIbm = new Map(names.map((n, i) => [n, src.skeleton.boneInverses[i]]));
+        sk = shared; extra = new THREE.Matrix4();
+      } else {
+        // every skin shares the same joints; IBM_k = IBM_0 * C_k for one constant C_k per mesh. Fold C_k into the bind matrix.
+        const inv0 = new THREE.Matrix4(); let ok = true, C = null;
+        names.forEach((n, i) => { const b0 = sharedIbm.get(n); if (!b0) { ok = false; return; } inv0.copy(b0).invert(); const c = inv0.multiply(src.skeleton.boneInverses[i]); if (!C) C = c.clone(); else for (let e = 0; e < 16; e++) if (Math.abs(C.elements[e] - c.elements[e]) > 1e-4) ok = false; });
+        if (ok && C && names.length === shared.bones.length) { sk = shared; extra = C; }
+        else sk = new THREE.Skeleton(src.skeleton.bones.map(b => nodes[b.name]), src.skeleton.boneInverses.map(m => m.clone()));
+      }
+      skCache.set(src.skeleton, sk); skCache.set(src.skeleton.uuid + '_C', extra);
+    } else extra = skCache.get(src.skeleton.uuid + '_C');
     const m = new THREE.SkinnedMesh(src.geometry.clone(), Array.isArray(src.material) ? src.material.map(x => x.clone()) : src.material.clone()); m.name = src.name; m.userData = JSON.parse(JSON.stringify(src.userData || {}));
-    m.position.copy(src.position); m.quaternion.copy(src.quaternion); m.scale.copy(src.scale); let host = model; if (src.parent && src.parent.type !== 'Scene' && src.parent.name) { host = grps.get(src.parent.name); if (!host) { host = new THREE.Group(); host.name = src.parent.name; host.position.copy(src.parent.position); host.quaternion.copy(src.parent.quaternion); host.scale.copy(src.parent.scale); model.add(host); grps.set(src.parent.name, host); } } host.add(m); m.updateMatrixWorld(true); m.bind(sk, src.bindMatrix.clone());
+    m.position.copy(src.position); m.quaternion.copy(src.quaternion); m.scale.copy(src.scale); let host = model; if (src.parent && src.parent.type !== 'Scene' && src.parent.name) { host = grps.get(src.parent.name); if (!host) { host = new THREE.Group(); host.name = src.parent.name; host.position.copy(src.parent.position); host.quaternion.copy(src.parent.quaternion); host.scale.copy(src.parent.scale); model.add(host); grps.set(src.parent.name, host); } } host.add(m); m.updateMatrixWorld(true); const bm = src.bindMatrix.clone(); if (extra) bm.premultiply(extra); m.bind(sk, bm); if (extra) m.bindMatrixInverse.copy(src.bindMatrixInverse);
   }
 }
 const LIFTS = [...document.querySelectorAll('script[data-lift]')].map(s => ({ name: s.dataset.lift, el: s }));
@@ -431,7 +465,7 @@ const cache = {}; let current = null;
 function loadLift(i){
   const L = LIFTS[i];
   if (cache[L.name]) return Promise.resolve(cache[L.name]);
-  const getBuf = L.el.dataset.src ? fetch(L.el.dataset.src).then(r => r.text()).then(t => new Response(new Blob([Uint8Array.from(atob(t.trim()), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : Promise.resolve(Uint8Array.from(atob(L.el.textContent.trim()), c => c.charCodeAt(0)).buffer);
+  const getBuf = L.el.dataset.src ? fetch(L.el.dataset.src).then(r => r.text()).then(t => new Response(new Blob([b64(t)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : Promise.resolve(Uint8Array.from(atob(L.el.textContent.trim()), c => c.charCodeAt(0)).buffer);
   return Promise.all([getBuf, getBase()]).then(([buf, base]) => new Promise((res, rej) => new GLTFLoader().parse(buf, '', gltf => {
     attachBase(gltf.scene, base);
     const model = gltf.scene, bl = [], fade = [], anat = [];
@@ -508,7 +542,7 @@ renderer.setAnimationLoop(() => {
     if (!scrubbing) scrub.value = Math.round(t / clip.duration * 1000);
     frameEl.textContent = t.toFixed(2) + ' s';
   }
-  if (showMuscles && bodies.length) paintMuscles(playBtn.textContent === 'Pause' ? 0.72 + 0.28*Math.sin(clock.elapsedTime*3) : 1);
+  if (showMuscles && bodies.length && (!showAnat || skinGlass || bodyDirty)) { paintMuscles(playBtn.textContent === 'Pause' ? 0.72 + 0.28*Math.sin(clock.elapsedTime*3) : 1); bodyDirty = false; }
   if (showAnat) paintAnat(playBtn.textContent === 'Pause' ? 0.72 + 0.28*Math.sin(clock.elapsedTime*3) : 1);
   if (current && current.occ) { const tp = current.sbc.clone(); const dir = tp.clone().sub(camera.position), dist = dir.length(); dir.normalize(); const ray = new THREE.Ray(camera.position.clone(), dir), hit = new THREE.Vector3(); const front = curView === 'front' || (showAnat && curView === 'back');
     for (const c of current.occ) { const sz_ = c.bb.getSize(new THREE.Vector3()), thin = Math.min(sz_.x, sz_.y, sz_.z) < 0.12; const bx = c.bb.clone().expandByScalar(thin ? 0.2 : -0.02); const hitIt = ray.intersectBox(bx, hit) && hit.distanceTo(camera.position) < dist - 0.05; const want = (front && current.fade.includes(c.o)) || hitIt ? 0.12 : 1; c.op += (want - c.op) * 0.25; c.o.material.opacity = c.op; c.o.material.depthWrite = c.op > 0.6; } }
