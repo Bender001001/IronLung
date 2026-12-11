@@ -20,3 +20,12 @@ Changes made from the original body.glb:
 As a derivative of a CC BY-SA 4.0 work, this file (anatomy.glb) is itself
 licensed under CC BY-SA 4.0. The in-app 3D muscle viewer displays this
 attribution notice wherever the model is shown.
+
+----------------------------------------------------------------------
+Exercise viewer (public/exercise-viewer/), added Dec 2026
+----------------------------------------------------------------------
+Replaces anatomy.glb. Muscle meshes: Ecorche (Charleeh) built from BodyParts3D
+(DBCLS) and Z-Anatomy, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/),
+modified (refit, rigged and animated). Body mesh: MPFB (MakeHuman). three.js r170
+(MIT) is bundled in public/exercise-viewer/vendor/. The derived muscle meshes in
+public/exercise-viewer/g/ are shared under the same CC BY-SA 4.0 terms.

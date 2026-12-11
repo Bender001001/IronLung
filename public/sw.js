@@ -4,7 +4,7 @@
 // - Hashed build assets (/assets/*) are immutable: cache-first.
 // - The app shell (navigations, index.html) is network-first with a cached fallback so
 //   new deploys show up immediately but the app still opens offline.
-const CACHE = 'ironlog-v8';
+const CACHE = 'ironlog-v9';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/index.html', '/manifest.json', '/icons/icon-192.png', '/apple-touch-icon.png'])).catch(() => {}));
@@ -30,6 +30,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // Supabase, fonts, CDNs: straight to network
   if (url.pathname.startsWith('/api/')) return;
+  // The embedded exercise viewer is its own static page (iframe navigation): never treat it as the app shell.
+  if (url.pathname.startsWith('/exercise-viewer/')) return;
 
   if (url.pathname.startsWith('/assets/')) {
     e.respondWith(
