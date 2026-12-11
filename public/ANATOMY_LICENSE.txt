@@ -1,5 +1,5 @@
-anatomy.glb — attribution and license
-======================================
+IronLog 3D exercise viewer (public/exercise-viewer) — attribution and license
+============================================================
 
 This file is a derivative of the anatomical 3D model published by:
   - Z-Anatomy (https://www.z-anatomy.com/)

@@ -957,9 +957,24 @@ const VIEWER_LIFT={
   "Ab Wheel Rollout":"Ab Wheel Rollout","Cable Crunch":"Cable Crunch","Hanging Leg Raise":"Hanging Leg Raise","Decline Weighted Sit-up":"Decline Weighted Sit-up",
   "Incline Treadmill Walk":"Incline Treadmill Walk","Sled Drag / Incline Walk":"Sled Drag","Stair Master":"Stair Master","Stair Master (Arms Day)":"Stair Master",
 };
-function Exercise3DView({exerciseName,color}){
-  const lift=VIEWER_LIFT[exerciseName];
+const VIEWER_LIFT_BY_ID={1:"Smith Squat (Heel Elevated)",2:"Leg Press",3:"Bulgarian Split Squat",4:"Leg Extension",5:"Standing Calf Raise",6:"Low Incline DB Press",7:"Flat DB Press",8:"Low-to-High Cable Fly",9:"Chest Supported Row (Mid Back)",10:"Lateral Raise",11:"Rope Triceps Pressdown",12:"Romanian Deadlift",13:"Hip Thrust",14:"Leg Press",15:"Seated Leg Curl",16:"Seated Calf Raise",17:"Neutral Grip Lat Pulldown",18:"Lat-Bias Chest Supported Row",19:"Single Arm Lat Pulldown",20:"Flat DB Press",21:"Rear Delt Fly",22:"Cable/Machine Lateral Raise",23:"Cable/Machine Lateral Raise",24:"EZ Bar Curl",25:"Incline DB Curl",26:"Overhead Triceps Extension",28:"Hip Adductor Machine",29:"Hip Abductor Machine",30:"Cable Crunch",31:"Hanging Leg Raise",32:"Ab Wheel Rollout",33:"Straight Arm Pulldown",34:"Face Pull",35:"Hammer Curl",36:"Machine Shrug",37:"High-to-Low Cable Fly",38:"Overhead Press",39:"Decline Weighted Sit-up",46:"Pec Deck",47:"Cross-Body Rope Extension",48:"Incline Treadmill Walk",49:"Stair Master",50:"Sled Drag",51:"Stair Master",52:"Spider Curl"};
+// Looked up by exercise id first (survives renames), then by display name.
+// The viewer's model files are cached by the service worker (ironlog-viewer-*), so only the first open downloads them.
+let viewerWarm=false;
+function warmViewer(){
+  if(viewerWarm||typeof fetch!=="function")return;
+  const c=navigator.connection;if(c&&(c.saveData||/2g/.test(c.effectiveType||"")))return;
+  viewerWarm=true;fetch("/exercise-viewer/g/_base.txt").catch(()=>{viewerWarm=false;});
+}
+function Exercise3DView({exerciseId,exerciseName,color,needTap}){
+  const lift=VIEWER_LIFT_BY_ID[exerciseId]||VIEWER_LIFT[exerciseName];
+  const[armed,setArmed]=useState(!needTap||viewerWarm);
+  useEffect(()=>{if(armed)return;let on=true;
+    if(typeof caches!=="undefined")caches.match("/exercise-viewer/g/_base.txt").then(h=>{if(on&&h){viewerWarm=true;setArmed(true);}}).catch(()=>{});
+    return()=>{on=false;};},[armed]);
   if(!lift)return<div style={{width:"100%",maxWidth:420,aspectRatio:"160/190",background:C.sf2,borderRadius:8,display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,color:C.tx2,fontFamily:mono,textAlign:"center",padding:12}}>No 3D demo for this exercise yet</div>;
+  if(!armed)return(
+    <button onClick={()=>{viewerWarm=true;setArmed(true);}} style={{width:"100%",maxWidth:420,aspectRatio:"160/190",background:C.sf2,borderRadius:8,border:`1px solid ${C.bd}`,color:C.tx2,fontSize:11,fontFamily:mono,cursor:"pointer",padding:12}}>Tap to load 3D demo<br/><span style={{fontSize:9,color:C.mt}}>about 5 MB the first time, then saved on this phone</span></button>);
   return(
     <div style={{width:"100%",maxWidth:420,borderRadius:8,overflow:"hidden",background:C.sf2}}>
       <iframe key={lift} title={lift+" 3D demo"} loading="lazy" src={`/exercise-viewer/index.html?embed=1&lift=${encodeURIComponent(lift)}`} style={{display:"block",width:"100%",height:480,border:0,background:C.sf2}} allow="fullscreen"/>
@@ -975,9 +990,11 @@ function Exercise3DView({exerciseName,color}){
 // just added a toggle nobody needed. Cardio exercises (no primary_muscle
 // mapping at all) fall through to 3D too — a plain rotatable figure with
 // nothing highlighted, which is a reasonable "nothing to show" state.
-function MuscleDiagram({muscle,color,imageUrl,exerciseName}){
+function MuscleDiagram({muscle,color,imageUrl,exerciseName,exerciseId}){
   const col=color||C.ac;
   const[mode,setMode]=useState(imageUrl?"image":"3d");
+  const[picked3d,setPicked3d]=useState(false);
+  useEffect(()=>{if(!imageUrl)return;const t=setTimeout(warmViewer,2500);return()=>clearTimeout(t);},[imageUrl]);
 
   const chip=on=>({fontSize:9,padding:"3px 8px",borderRadius:20,border:`1px solid ${on?col:C.bd}`,background:on?`${col}14`:"transparent",color:on?col:C.mt,cursor:"pointer",fontWeight:600});
 
@@ -991,10 +1008,10 @@ function MuscleDiagram({muscle,color,imageUrl,exerciseName}){
           <img src={imageUrl} alt={muscle} style={{width:"100%",display:"block",borderRadius:8}} onError={e=>{e.target.style.display="none";}}/>
         </div>
       )}
-      {mode==="3d"&&<Exercise3DView exerciseName={exerciseName} color={col}/>}
+      {mode==="3d"&&<Exercise3DView exerciseId={exerciseId} exerciseName={exerciseName} color={col} needTap={!imageUrl&&!picked3d}/>}
       <div style={{display:"flex",gap:4}}>
         {imageUrl&&<button onClick={()=>setMode("image")} style={chip(mode==="image")}>Photo</button>}
-        <button onClick={()=>setMode("3d")} style={chip(mode==="3d")}>3D</button>
+        <button onClick={()=>{setPicked3d(true);setMode("3d");}} style={chip(mode==="3d")}>3D</button>
       </div>
     </div>
   );
@@ -1452,7 +1469,7 @@ function Session({day,onBack,week,restDur,weekType,isDeload,online,onPC,activePr
                     </div>
                   )}
                   <div style={{display:"flex",justifyContent:"center",marginBottom:10}}>
-                    <MuscleDiagram muscle={ex.muscle} color={pg?.up?C.gn:pg?.deload?C.am:C.ac} imageUrl={ex.imageUrl} exerciseName={ex.name}/>
+                    <MuscleDiagram muscle={ex.muscle} color={pg?.up?C.gn:pg?.deload?C.am:C.ac} imageUrl={ex.imageUrl} exerciseName={ex.name} exerciseId={ex.id}/>
                   </div>
                   {history?.exerciseId===ex.id&&history.weeks.length>0&&(
                     <div style={{background:C.sf2,borderRadius:10,padding:10,marginBottom:10}}>
