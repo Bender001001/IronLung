@@ -46,6 +46,7 @@
   body.embed .views { left:8px; right:8px; top:6px; max-width:none; flex-wrap:wrap; justify-content:flex-start; gap:4px; }
   body.embed .views button { padding:3px 6px; font-size:11px; flex:0 0 auto; }
   body.embed .muscles { top:62px; left:8px; max-width:170px; padding:5px 8px; }
+  @media (max-width:270px) { body.embed .muscles { top:90px; } }
   body.embed .credit { bottom:2px; left:8px; max-width:calc(100% - 16px); font-size:8px; }
   body.embed #palBtn { bottom:80px !important; right:8px !important; padding:3px 8px; font-size:11px; }
   body.embed .bar { padding:6px 10px calc(34px + env(safe-area-inset-bottom)); gap:6px 8px; flex-wrap:nowrap; overflow:hidden; }
@@ -357,7 +358,7 @@ function headFx(show){
 function setAnatomy(on){
   showAnat = on;
   if (!current) return;
-  current.anat.forEach(a => a.mesh.visible = on); headFx(on && !skinGlass); coreFx(on);
+  current.anat.forEach(a => { a.mesh.visible = on; if (!on && a.ghost) a.ghost.visible = false; }); headFx(on && !skinGlass); coreFx(on);
   current.model.traverse(o => { if (/^Eyes/.test(o.name)) o.visible = !on; });
   current.model.traverse(o => { if (o.isMesh && /^Shoes/.test(o.parent ? o.parent.name : '') && o.material && o.material.color) {
     if (on && o.userData.sh0 === undefined) { o.userData.sh0 = o.material.color.getHex(); o.material.color.multiplyScalar(0.22); }
