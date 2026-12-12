@@ -8,7 +8,7 @@ const CACHE = 'ironlog-v10';
 // The exercise viewer's model files (about 9 MB, public, identical for every user) get their own cache so the 3D
 // demos open instantly after the first load and work offline. Bump VIEWER_CACHE whenever files under
 // public/exercise-viewer/g or /vendor change.
-const VIEWER_CACHE = 'ironlog-viewer-v43';
+const VIEWER_CACHE = 'ironlog-viewer-v44';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/index.html', '/manifest.json', '/icons/icon-192.png', '/apple-touch-icon.png'])).catch(() => {}));
@@ -48,9 +48,9 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.startsWith('/exercise-viewer/')) {
     e.respondWith(
       fetch(req).then((res) => {
-        if (res.ok) { const copy = res.clone(); caches.open(VIEWER_CACHE).then((c) => c.put(req, copy)); }
+        if (res.ok) { const copy = res.clone(); caches.open(VIEWER_CACHE).then((c) => c.put(url.origin + url.pathname, copy)); }
         return res;
-      }).catch(() => caches.open(VIEWER_CACHE).then((c) => c.match(req, { ignoreSearch: true })).then((hit) => hit || Response.error()))
+      }).catch(() => caches.open(VIEWER_CACHE).then((c) => c.match(url.origin + url.pathname)).then((hit) => hit || Response.error()))
     );
     return;
   }

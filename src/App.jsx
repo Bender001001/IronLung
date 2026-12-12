@@ -664,7 +664,7 @@ function net(p,ms=6000){if(navigator.onLine===false)return Promise.reject(new Er
 function storedSession(){try{const raw=localStorage.getItem("sb-qijapjafswogmjxxsbhw-auth-token");if(!raw)return null;const v=JSON.parse(raw);return v?.user?v:null;}catch{return null;}}
 
 async function authHeaders(){try{const{data}=await supabase.auth.getSession();const t=data?.session?.access_token;return t?{Authorization:`Bearer ${t}`}:{};}catch{return{};}}
-async function signOut(){if(getPending().length){try{await flushPending();}catch{}const left=getPending().length;if(left&&!window.confirm(`${left} change${left>1?"s":""} logged offline haven't synced yet and will be lost if you sign out. Sign out anyway?`))return;}try{await supabase.auth.signOut();}catch{}Object.keys(localStorage).filter(k=>k.startsWith("il_")).forEach(k=>localStorage.removeItem(k));try{navigator.serviceWorker?.controller?.postMessage("clear-caches");if(window.caches){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)));}}catch{}}
+async function signOut(){if(getPending().length){try{await flushPending();}catch{}const left=getPending().length;if(left&&!window.confirm(`${left} change${left>1?"s":""} logged offline haven't synced yet and will be lost if you sign out. Sign out anyway?`))return;}try{await supabase.auth.signOut();}catch{}Object.keys(localStorage).filter(k=>k.startsWith("il_")).forEach(k=>localStorage.removeItem(k));try{navigator.serviceWorker?.controller?.postMessage("clear-caches");if(window.caches){const ks=await caches.keys();await Promise.all(ks.filter(k=>!k.startsWith("ironlog-viewer")).map(k=>caches.delete(k)));}}catch{}}
 
 function Splash({msg}){return(<div style={{background:C.bg,minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:sans}}><div style={{textAlign:"center"}}><div style={{fontSize:18,fontWeight:800,color:C.tx,letterSpacing:"0.05em"}}>IRON<span style={{color:C.ac}}>LOG</span></div><div style={{fontSize:11,color:C.mt,marginTop:8}}>{msg||"Loading..."}</div></div></div>);}
 
@@ -963,8 +963,10 @@ const VIEWER_LIFT_BY_ID={1:"Smith Squat (Heel Elevated)",2:"Leg Press",3:"Bulgar
 let viewerWarm=false;
 function warmViewer(){
   if(viewerWarm||typeof fetch!=="function")return;
+  // Only warm for people who have opened a 3D demo before (the file is about 5 MB; iOS Safari cannot report a metered connection).
+  try{if(!localStorage.getItem("il_v3d"))return;}catch{return;}
   const c=navigator.connection;if(c&&(c.saveData||/2g/.test(c.effectiveType||"")))return;
-  viewerWarm=true;fetch("/exercise-viewer/g/_base.txt").catch(()=>{viewerWarm=false;});
+  viewerWarm=true;fetch("/exercise-viewer/g/_base.txt").then(r=>{if(!r.ok)viewerWarm=false;}).catch(()=>{viewerWarm=false;});
 }
 function Exercise3DView({exerciseId,exerciseName,color,needTap}){
   const lift=VIEWER_LIFT_BY_ID[exerciseId]||VIEWER_LIFT[exerciseName];
@@ -972,6 +974,7 @@ function Exercise3DView({exerciseId,exerciseName,color,needTap}){
   useEffect(()=>{if(armed)return;let on=true;
     if(typeof caches!=="undefined")caches.match("/exercise-viewer/g/_base.txt").then(h=>{if(on&&h){viewerWarm=true;setArmed(true);}}).catch(()=>{});
     return()=>{on=false;};},[armed]);
+  useEffect(()=>{if(armed&&lift){try{localStorage.setItem("il_v3d","1");}catch{}}},[armed,lift]);
   if(!lift)return<div style={{width:"100%",maxWidth:420,aspectRatio:"160/190",background:C.sf2,borderRadius:8,display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,color:C.tx2,fontFamily:mono,textAlign:"center",padding:12}}>No 3D demo for this exercise yet</div>;
   if(!armed)return(
     <button onClick={()=>{viewerWarm=true;setArmed(true);}} style={{width:"100%",maxWidth:420,aspectRatio:"160/190",background:C.sf2,borderRadius:8,border:`1px solid ${C.bd}`,color:C.tx2,fontSize:11,fontFamily:mono,cursor:"pointer",padding:12}}>Tap to load 3D demo<br/><span style={{fontSize:9,color:C.mt}}>about 5 MB the first time, then saved on this phone</span></button>);
