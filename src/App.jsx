@@ -1309,6 +1309,7 @@ function DaySelect({userEmail,days,onSelect,week,setWeek,restDur,setRestDur,week
               {[0,60,90,120,150,180,240].map(t=><button key={t} onClick={()=>setRestDur(t)} style={{padding:"7px 14px",borderRadius:8,border:`1px solid ${restDur===t?C.ac:C.bd}`,background:restDur===t?`${C.ac}15`:"transparent",color:restDur===t?C.ac:C.mt,fontSize:12,fontFamily:mono,cursor:"pointer"}}>{t===0?"Auto":`${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`}</button>)}
             </div>
           </div>
+          <RemindersCard/>
           <div style={{marginTop:14,paddingTop:12,borderTop:`1px solid ${C.bd}`,display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}><span style={{fontSize:11,color:C.mt,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>Signed in as {userEmail||"?"}</span></div>
           <div style={{marginTop:10,display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}><span style={{fontSize:11,color:C.mt,marginRight:2}}>Export CSV:</span>{[["workouts","Workouts"],["food","Food"],["body","Body"]].map(([k,l])=><button key={k} onClick={()=>exportCSV(k).catch(e=>console.error("export failed",e))} style={{...btnGhost,padding:"5px 10px",fontSize:11}}>{l}</button>)}<span style={{flex:1}}/><button onClick={signOut} style={{...btnGhost,padding:"6px 12px",fontSize:11,flexShrink:0}}>Sign out</button></div>
         </div>
@@ -1638,6 +1639,65 @@ function Session({day,onBack,week,restDur,weekType,isDeload,online,onPC,activePr
 // Suggestion card on the Train screen. Reads the last 7 days of meals, the weight trend and waist,
 // and offers a capped change the user can accept. Accepting only writes to localStorage (il_adj_*):
 // today's cardio plan for the workout banner and a 3-day calorie trim that Fuel applies to carbs.
+// ── Push reminders ── (server side: supabase/functions/push-reminders)
+const PUSH_FN="https://qijapjafswogmjxxsbhw.supabase.co/functions/v1/push-reminders";
+function b64ToBytes(b){const p="=".repeat((4-b.length%4)%4),r=atob((b+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(r,c=>c.charCodeAt(0));}
+function bytesToB64(buf){return btoa(String.fromCharCode(...new Uint8Array(buf)));}
+function RemindersCard(){
+  const iosBrowser=/iphone|ipad|ipod/i.test(navigator.userAgent)&&!(window.navigator.standalone||window.matchMedia?.("(display-mode: standalone)").matches);
+  const supported=typeof window!=="undefined"&&"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window&&!iosBrowser;
+  const[row,setRow]=useState(null),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
+  const load=async()=>{try{const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();if(!sub){setRow(null);return;}const{data,error}=await net(supabase.from("push_subscriptions").select("*").eq("endpoint",sub.endpoint).maybeSingle());if(error)throw error;setRow(data||null);}catch{setRow(null);}};
+  useEffect(()=>{if(supported)load();},[]);
+  const enable=async()=>{
+    setBusy(true);setMsg("");
+    try{
+      // Ask for permission first: iOS only shows the prompt while the tap is still the active user gesture.
+      const perm=await Notification.requestPermission();
+      if(perm!=="granted"){setMsg("Notifications are blocked. Turn them on for IronLog in the iPhone Settings app.");return;}
+      const key=await fetch(`${PUSH_FN}?action=vapid`).then(r=>r.json());
+      if(!key.publicKey)throw new Error("Reminder service is not set up yet");
+      const reg=await navigator.serviceWorker.ready;
+      const sub=(await reg.pushManager.getSubscription())||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64ToBytes(key.publicKey)});
+      const j=sub.toJSON();
+      const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
+      const{error}=await supabase.from("push_subscriptions").upsert({endpoint:sub.endpoint,p256dh:j.keys?.p256dh||bytesToB64(sub.getKey("p256dh")),auth:j.keys?.auth||bytesToB64(sub.getKey("auth")),tz,morning_on:true,morning_hour:7,walk_on:true},{onConflict:"endpoint"});
+      if(error)throw error;
+      await load();setMsg("Reminders are on.");
+    }catch(e){setMsg("Could not turn on reminders: "+(e?.message||e));}
+    finally{setBusy(false);}
+  };
+  const disable=async()=>{
+    setBusy(true);setMsg("");
+    try{const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();if(sub){const{error}=await supabase.from("push_subscriptions").delete().eq("endpoint",sub.endpoint);if(error)throw error;await sub.unsubscribe();}setRow(null);setMsg("Reminders are off.");}
+    catch(e){setMsg("Could not turn off reminders: "+(e?.message||e));}
+    finally{setBusy(false);}
+  };
+  const patch=async(p)=>{if(!row)return;setRow({...row,...p});const{error}=await supabase.from("push_subscriptions").update(p).eq("id",row.id);if(error){setMsg("Could not save: "+error.message);load();}};
+  const test=async(kind)=>{setBusy(true);setMsg("");try{const r=await fetch(`${PUSH_FN}?action=test`,{method:"POST",headers:{"Content-Type":"application/json",...(await authHeaders())},body:JSON.stringify({kind})});const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);setMsg(d.sent?`Sent to ${d.sent} device${d.sent>1?"s":""}.`:(d.note||"Nothing was delivered."));}catch(e){setMsg("Test failed: "+(e?.message||e));}finally{setBusy(false);}};
+  const pill=(on,fn,label)=><button onClick={fn} style={{padding:"7px 14px",borderRadius:8,border:`1px solid ${on?C.ac:C.bd}`,background:on?`${C.ac}15`:"transparent",color:on?C.ac:C.mt,fontSize:12,cursor:"pointer"}}>{label}</button>;
+  return(
+    <div style={{marginTop:14,paddingTop:12,borderTop:`1px solid ${C.bd}`}}>
+      <div style={{...lbl,marginBottom:8}}>Reminders <span style={{textTransform:"none",letterSpacing:0,fontWeight:400,color:C.mt}}>· morning cardio plan, walk after big meals</span></div>
+      {!supported?<div style={{fontSize:11,color:C.mt,lineHeight:1.5}}>{iosBrowser?"On iPhone, add IronLog to your Home Screen (Share, then Add to Home Screen) and open it from there to turn on reminders.":"This browser does not support push notifications."}</div>
+      :!row?<div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><button disabled={busy} onClick={enable} style={{...btnGhost,padding:"7px 14px",fontSize:12,opacity:busy?0.6:1}}>Turn on reminders</button></div>
+      :<div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+          {pill(row.morning_on,()=>patch({morning_on:!row.morning_on}),"Morning plan")}
+          {pill(row.walk_on,()=>patch({walk_on:!row.walk_on}),"Walk after meals")}
+          <select value={row.morning_hour} onChange={e=>patch({morning_hour:parseInt(e.target.value)})} style={{padding:"7px 8px",borderRadius:8,border:`1px solid ${C.bd}`,background:C.sf2,color:C.tx,fontSize:12}}>{[5,6,7,8,9,10].map(h=><option key={h} value={h}>{h}:00 am</option>)}</select>
+        </div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>
+          <button disabled={busy} onClick={()=>test("basic")} style={{...btnGhost,padding:"6px 12px",fontSize:11}}>Send test</button>
+          <button disabled={busy} onClick={()=>test("morning")} style={{...btnGhost,padding:"6px 12px",fontSize:11}}>Preview today's plan</button>
+          <button disabled={busy} onClick={disable} style={{...btnGhost,padding:"6px 12px",fontSize:11}}>Turn off</button>
+        </div>
+      </div>}
+      {msg&&<div style={{fontSize:11,color:C.tx2,marginTop:8,lineHeight:1.5}}>{msg}</div>}
+    </div>
+  );
+}
+
 function AdjustCard({days,mt,meas,online}){
   const td=localDate();
   const[byDay,setByDay]=useState(()=>cache.get("adj_intake")||null);

@@ -4,7 +4,7 @@
 // - Hashed build assets (/assets/*) are immutable: cache-first.
 // - The app shell (navigations, index.html) is network-first with a cached fallback so
 //   new deploys show up immediately but the app still opens offline.
-const CACHE = 'ironlog-v10';
+const CACHE = 'ironlog-v11';
 // The exercise viewer's model files (about 9 MB, public, identical for every user) get their own cache so the 3D
 // demos open instantly after the first load and work offline. Bump VIEWER_CACHE whenever files under
 // public/exercise-viewer/g or /vendor change.
@@ -73,4 +73,27 @@ self.addEventListener('fetch', (e) => {
       }).catch(() => caches.match('/index.html').then((hit) => hit || caches.match('/')))
     );
   }
+});
+
+// Push reminders (sent by the push-reminders edge function). iOS requires every push to show a notification,
+// so we always call showNotification, falling back to generic text if the payload is missing or unreadable.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = {}; }
+  e.waitUntil(self.registration.showNotification(d.title || 'IronLog', {
+    body: d.body || '',
+    tag: d.tag || 'ironlog',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    data: { url: d.url || '/' },
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) { if ('focus' in c) return c.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });
