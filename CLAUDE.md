@@ -115,6 +115,8 @@ Ashslay also uses it for calisthenics skill tracking.
 
 - Push reminders (phone notifications): `RemindersCard` in the Settings panel subscribes the installed PWA to Web Push and writes `public.push_subscriptions` (own_rows). The `push-reminders` Supabase Edge Function (supabase/functions/push-reminders, `verify_jwt=false`, does its own auth) is called by pg_cron every 15 minutes with an `x-cron-secret` header; it sends the morning cardio plan once per local day (`morning_hour` to +3 h) and a "10 minute walk" nudge 20-50 min after a 600+ cal meal. VAPID keys and the cron secret live in `public.push_config` (RLS on, no policies, service role only). `logic.js` there is a port of the Daily adjustment helpers: change App.jsx first, mirror it, and run `node supabase/functions/push-reminders/logic.test.mjs` (it fails if the two drift). iOS only delivers pushes to the Home Screen app, and the service worker must always call `showNotification`.
 
+- Offline queue: `il_pending_idmap` (temp session id to real id) is kept after a flush on purpose, so sets logged later on the same open Session screen still resolve. Week completion counts only core-day sessions that have logged sets (a session row exists as soon as a day is opened). Weight-up needs every prescribed set logged at the top of the rep range (`buildLast`)
+
 ## What NOT to do
 
 \- Don't split App.jsx into multiple component files

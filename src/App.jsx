@@ -13,7 +13,7 @@ function addPending(op){const q=getPending();q.push({...op,ts:Date.now()});cache
 // Offline queue. Each op throws on a Supabase error so a failed op stays queued.
 // create_session ops carry the temp id the UI used; later set ops that point at that
 // temp id are re-pointed at the real session id once it exists.
-async function flushPending(){if(flushing)return 0;flushing=true;try{const q=getPending();if(!q.length)return 0;let ok=0;const fail=[];const idMap=cache.get("pending_idmap")||{};const chk=r=>{if(r?.error)throw r.error;return r;};for(const op of q){try{if(op.type==="upsert_set"){const sessionId=idMap[op.sessionId]||op.sessionId;if(String(sessionId).startsWith("temp_")){fail.push(op);continue;}const payload={weight_lb:op.weight,reps:op.reps};if(op.rir!=null)payload.rir=op.rir;if(op.mmc!=null)payload.mmc=op.mmc;if(op.dbId)chk(await supabase.from("workout_sets").update(payload).eq("id",op.dbId));else chk(await supabase.from("workout_sets").upsert({session_id:sessionId,exercise_id:op.exerciseId,set_number:op.setNumber,...payload},{onConflict:"session_id,exercise_id,set_number"}));ok++;}else if(op.type==="insert_meal"){chk(await supabase.from("meal_log").insert({log_date:op.date,food_id:op.foodId,portions:op.portions}));ok++;}else if(op.type==="delete_meal"){chk(await supabase.from("meal_log").delete().eq("id",op.id));ok++;}else if(op.type==="update_portions"){chk(await supabase.from("meal_log").update({portions:op.portions}).eq("id",op.id));ok++;}else if(op.type==="insert_measurement"){chk(await supabase.from("measurements").insert(op.data));ok++;}else if(op.type==="create_session"){const{data}=chk(await supabase.from("workout_sessions").insert(op.data).select().single());if(op.tempId&&data)idMap[op.tempId]=data.id;ok++;}else if(op.type==="insert_food"){chk(await supabase.from("foods").insert(op.data));ok++;}}catch{fail.push(op);}}cache.set("pending",fail);cache.set("pending_idmap",fail.length?idMap:{});return ok;}finally{flushing=false;}}
+async function flushPending(){if(flushing)return 0;flushing=true;try{const q=getPending();if(!q.length)return 0;let ok=0;const fail=[];const idMap=cache.get("pending_idmap")||{};const chk=r=>{if(r?.error)throw r.error;return r;};for(const op of q){try{if(op.type==="upsert_set"){const sessionId=idMap[op.sessionId]||op.sessionId;if(String(sessionId).startsWith("temp_")){fail.push(op);continue;}const payload={weight_lb:op.weight,reps:op.reps};if(op.rir!=null)payload.rir=op.rir;if(op.mmc!=null)payload.mmc=op.mmc;if(op.dbId)chk(await supabase.from("workout_sets").update(payload).eq("id",op.dbId));else chk(await supabase.from("workout_sets").upsert({session_id:sessionId,exercise_id:op.exerciseId,set_number:op.setNumber,...payload},{onConflict:"session_id,exercise_id,set_number"}));ok++;}else if(op.type==="insert_meal"){chk(await supabase.from("meal_log").insert({log_date:op.date,food_id:op.foodId,portions:op.portions}));ok++;}else if(op.type==="delete_meal"){chk(await supabase.from("meal_log").delete().eq("id",op.id));ok++;}else if(op.type==="update_portions"){chk(await supabase.from("meal_log").update({portions:op.portions}).eq("id",op.id));ok++;}else if(op.type==="insert_measurement"){chk(await supabase.from("measurements").insert(op.data));ok++;}else if(op.type==="create_session"){const{data}=chk(await supabase.from("workout_sessions").insert(op.data).select().single());if(op.tempId&&data)idMap[op.tempId]=data.id;ok++;}else if(op.type==="insert_food"){chk(await supabase.from("foods").insert(op.data));ok++;}}catch{fail.push(op);}}cache.set("pending",fail);cache.set("pending_idmap",idMap);return ok;}finally{flushing=false;}}
 
 let flushing=false;
 
@@ -82,10 +82,11 @@ const TRAIN_DAYS=ROTATION.filter(d=>d!=="Rest").length,REST_DAYS=ROTATION.length
 function macroPlan({w,h,age,bf,actMult,empirical,delta,pPer,fPer,drop}){
   const leanMass=w*(1-bf/100);
   const tdee=empirical!=null?empirical:calcTDEE(w,h,age,actMult);
-  const D=Math.max(0,drop||0);
   const avg=tdee+delta;
   const protein=Math.round(leanMass*pPer);
   const fat=Math.max(70,Math.round(leanMass*fPer));
+  // The drop can never exceed the carbs a training day holds, or the weekly average drifts off the goal.
+  const D=Math.min(Math.max(0,drop||0),Math.max(0,(avg-protein*4-fat*9)*ROTATION.length/(4*TRAIN_DAYS)));
   const calories=Math.round(avg+(REST_DAYS*D*4)/ROTATION.length);
   const carbs=Math.max(0,Math.round((calories-protein*4-fat*9)/4));
   const restCarbs=Math.max(0,carbs-Math.round(D));
@@ -225,7 +226,7 @@ function buildLast(exercises,data,{week,dayId,isDeload}){
     const sets=v.map(x=>({w:x.weight_lb,r:x.reps}));const when=v[0].workout_sessions?.session_date||null;
     const stall=stallCheck(exposuresFromSets(data.filter(w=>w.exercise_id===ex.id&&!isCurrent(w))));
     if(isDeload)prog[ex.id]={w:mw,r:avg,up:false,sw:Math.round(mw*0.6/2.5)*2.5,deload:true,rirAdj,sets,when,stall};
-    else{const hit=v.every(s=>s.reps>=ex.repMax);prog[ex.id]={w:mw,r:avg,up:hit,sw:hit?mw+ex.increment:mw,rirAdj,sets,when,stall};}
+    else{const hit=v.length>=deloadSets(ex.sets||0,v[0].workout_sessions?.week_type)&&v.every(s=>s.reps>=ex.repMax);prog[ex.id]={w:mw,r:avg,up:hit,sw:hit?mw+ex.increment:mw,rirAdj,sets,when,stall};}
   });
   return prog;
 }
@@ -742,7 +743,7 @@ function net(p,ms=6000){if(navigator.onLine===false)return Promise.reject(new Er
 function storedSession(){try{const raw=localStorage.getItem("sb-qijapjafswogmjxxsbhw-auth-token");if(!raw)return null;const v=JSON.parse(raw);return v?.user?v:null;}catch{return null;}}
 
 async function authHeaders(){try{const{data}=await supabase.auth.getSession();const t=data?.session?.access_token;return t?{Authorization:`Bearer ${t}`}:{};}catch{return{};}}
-async function signOut(){if(getPending().length){try{await flushPending();}catch{}const left=getPending().length;if(left&&!window.confirm(`${left} change${left>1?"s":""} logged offline haven't synced yet and will be lost if you sign out. Sign out anyway?`))return;}try{await supabase.auth.signOut();}catch{}Object.keys(localStorage).filter(k=>k.startsWith("il_")).forEach(k=>localStorage.removeItem(k));try{navigator.serviceWorker?.controller?.postMessage("clear-caches");if(window.caches){const ks=await caches.keys();await Promise.all(ks.filter(k=>!k.startsWith("ironlog-viewer")).map(k=>caches.delete(k)));}}catch{}}
+async function signOut(){if(getPending().length){try{await flushPending();}catch{}const left=getPending().length;if(left&&!window.confirm(`${left} change${left>1?"s":""} logged offline haven't synced yet and will be lost if you sign out. Sign out anyway?`))return;}try{await supabase.auth.signOut({scope:"local"});}catch{}Object.keys(localStorage).filter(k=>k.startsWith("il_")).forEach(k=>localStorage.removeItem(k));try{navigator.serviceWorker?.controller?.postMessage("clear-caches");if(window.caches){const ks=await caches.keys();await Promise.all(ks.filter(k=>!k.startsWith("ironlog-viewer")).map(k=>caches.delete(k)));}}catch{}}
 
 function Splash({msg}){return(<div style={{background:C.bg,minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:sans}}><div style={{textAlign:"center"}}><div style={{fontSize:18,fontWeight:800,color:C.tx,letterSpacing:"0.05em"}}>IRON<span style={{color:C.ac}}>LOG</span></div><div style={{fontSize:11,color:C.mt,marginTop:8}}>{msg||"Loading..."}</div></div></div>);}
 
@@ -864,7 +865,7 @@ function App({userEmail}){
       if(dE)throw dE;
       if(d){
         const f=d.map(x=>({id:x.id,name:x.name,focus:x.focus,exercises:(x.training_day_exercises||[]).sort((a,b)=>a.exercise_order-b.exercise_order).map(t=>toEx(t.exercises,t.default_sets))}));
-        setDays(f);cache.set(`days_${activeProgram}`,f);warmLastSets(f);
+        setDays(f);cache.set(`days_${activeProgram}`,f);warmLastSets(f);syncPush();
       }
       const{data:fd}=await net(supabase.from("foods").select("*").order("name"));if(fd){setFoods(fd);cache.set("foods",fd);}
       const{data:tg}=await net(supabase.from("macro_targets").select("*").eq("is_active",true).limit(1));if(tg?.[0]){const goalName=tg[0].goal_name;const t={protein:tg[0].protein_g_target,carbs:tg[0].carbs_g_target,fat:tg[0].fat_g_target,calories:tg[0].calories_target,goalName,bw:tg[0].bodyweight_lb,restCarbs:tg[0].rest_carbs_g||Math.max(0,tg[0].carbs_g_target-100),restCalories:tg[0].rest_calories||Math.max(1500,tg[0].calories_target-400)};setMt(t);cache.set("mt",t);}else if(Array.isArray(tg)){setMt(p=>({...p,goalName:undefined,noTargets:true}));}
@@ -1139,7 +1140,7 @@ function DaySelect({userEmail,days,onSelect,week,setWeek,restDur,setRestDur,week
     try{
       const{data}=await supabase.from("workout_sessions").select("id,training_day_id,workout_sets(reps)").eq("week_number",week).eq("program_id",activeProgram);
       if(!data?.length){setWc(null);setCompletedDays({});return;}
-      const core=days.filter(d=>!isOptionalDay(d));const coreIds=new Set(core.map(d=>d.id));const tp=core.reduce((s,d)=>s+d.exercises.reduce((s2,e)=>s2+e.sets,0),0);
+      const core=days.filter(d=>!isOptionalDay(d));const coreIds=new Set(core.map(d=>d.id));const tp=core.reduce((s,d)=>s+d.exercises.reduce((s2,e)=>s2+deloadSets(e.sets,weekType),0),0);
       let dn=0;const cd={};
       data.forEach(s=>{let sets=0;s.workout_sets.forEach(ws=>{if(ws.reps>0){if(coreIds.has(s.training_day_id))dn++;sets++;}});if(sets>0)cd[s.training_day_id]=true;});
       setCompletedDays(cd);setWc(tp>0?Math.min(100,Math.round((dn/tp)*100)):0);
@@ -1643,6 +1644,34 @@ function Session({day,onBack,week,restDur,weekType,isDeload,online,onPC,activePr
 const PUSH_FN="https://qijapjafswogmjxxsbhw.supabase.co/functions/v1/push-reminders";
 function b64ToBytes(b){const p="=".repeat((4-b.length%4)%4),r=atob((b+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(r,c=>c.charCodeAt(0));}
 function bytesToB64(buf){return btoa(String.fromCharCode(...new Uint8Array(buf)));}
+// Subscribes this device to push (permission must already be granted) and makes sure it has a row.
+// An existing row is left alone so the user's hour and toggles are not reset.
+async function pushSubscribeSave(){
+  const key=await fetch(`${PUSH_FN}?action=vapid`).then(r=>r.json());
+  if(!key.publicKey)throw new Error("Reminder service is not set up yet");
+  const reg=await navigator.serviceWorker.ready;
+  const sub=(await reg.pushManager.getSubscription())||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64ToBytes(key.publicKey)});
+  const j=sub.toJSON();
+  const{data:have,error:he}=await supabase.from("push_subscriptions").select("id").eq("endpoint",sub.endpoint).maybeSingle();
+  if(he)throw he;
+  if(!have){
+    const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
+    const{error}=await supabase.from("push_subscriptions").upsert({endpoint:sub.endpoint,p256dh:j.keys?.p256dh||bytesToB64(sub.getKey("p256dh")),auth:j.keys?.auth||bytesToB64(sub.getKey("auth")),tz,morning_on:true,morning_hour:7,walk_on:true},{onConflict:"endpoint"});
+    if(error)throw error;
+  }
+  return sub;
+}
+// On app start, quietly restore a lost subscription (iOS can expire one) for anyone who turned reminders on.
+let pushSynced=false;
+async function syncPush(){
+  if(pushSynced)return;
+  try{
+    if(!("serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window))return;
+    if(Notification.permission!=="granted"||navigator.onLine===false||localStorage.getItem("il_push_on")!=="1")return;
+    pushSynced=true;
+    await pushSubscribeSave();
+  }catch{}
+}
 function RemindersCard(){
   const iosBrowser=/iphone|ipad|ipod/i.test(navigator.userAgent)&&!(window.navigator.standalone||window.matchMedia?.("(display-mode: standalone)").matches);
   const supported=typeof window!=="undefined"&&"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window&&!iosBrowser;
@@ -1655,21 +1684,15 @@ function RemindersCard(){
       // Ask for permission first: iOS only shows the prompt while the tap is still the active user gesture.
       const perm=await Notification.requestPermission();
       if(perm!=="granted"){setMsg("Notifications are blocked. Turn them on for IronLog in the iPhone Settings app.");return;}
-      const key=await fetch(`${PUSH_FN}?action=vapid`).then(r=>r.json());
-      if(!key.publicKey)throw new Error("Reminder service is not set up yet");
-      const reg=await navigator.serviceWorker.ready;
-      const sub=(await reg.pushManager.getSubscription())||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64ToBytes(key.publicKey)});
-      const j=sub.toJSON();
-      const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
-      const{error}=await supabase.from("push_subscriptions").upsert({endpoint:sub.endpoint,p256dh:j.keys?.p256dh||bytesToB64(sub.getKey("p256dh")),auth:j.keys?.auth||bytesToB64(sub.getKey("auth")),tz,morning_on:true,morning_hour:7,walk_on:true},{onConflict:"endpoint"});
-      if(error)throw error;
+      await pushSubscribeSave();
+      try{localStorage.setItem("il_push_on","1");}catch{}
       await load();setMsg("Reminders are on.");
     }catch(e){setMsg("Could not turn on reminders: "+(e?.message||e));}
     finally{setBusy(false);}
   };
   const disable=async()=>{
     setBusy(true);setMsg("");
-    try{const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();if(sub){const{error}=await supabase.from("push_subscriptions").delete().eq("endpoint",sub.endpoint);if(error)throw error;await sub.unsubscribe();}setRow(null);setMsg("Reminders are off.");}
+    try{const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();if(sub){const{error}=await supabase.from("push_subscriptions").delete().eq("endpoint",sub.endpoint);if(error)throw error;await sub.unsubscribe();}try{localStorage.removeItem("il_push_on");}catch{}setRow(null);setMsg("Reminders are off.");}
     catch(e){setMsg("Could not turn off reminders: "+(e?.message||e));}
     finally{setBusy(false);}
   };
@@ -1804,10 +1827,10 @@ function Fuel({foods,setFoods,mt,setMt,meas=[],online,onPC,onAddItem}){
   async function saveNewFood(){if(!nf.name||!nf.calories)return;const entry={name:nf.name,portion_size:parseFloat(nf.portion_size)||1,portion_unit:nf.portion_unit||"serving",protein_g:parseFloat(nf.protein_g)||0,carbs_g:parseFloat(nf.carbs_g)||0,fat_g:parseFloat(nf.fat_g)||0,calories:parseFloat(nf.calories)||0,category:nf.category};try{const{data,error}=await supabase.from("foods").insert(entry).select().single();if(error)throw error;if(data)setFoods(p=>[...p,data].sort((a,b)=>a.name.localeCompare(b.name)));}catch{addPending({type:"insert_food",data:entry});onPC();setFoods(p=>[...p,{...entry,id:`t_${Date.now()}`}].sort((a,b)=>a.name.localeCompare(b.name)));}setNf({name:"",portion_size:"",portion_unit:"",protein_g:"",carbs_g:"",fat_g:"",calories:"",category:"Protein"});setShowAdd(false);}
   const tot=log.reduce((a,m)=>({protein:a.protein+(m.protein||0)*m.portions,carbs:a.carbs+(m.carbs||0)*m.portions,fat:a.fat+(m.fat||0)*m.portions,calories:a.calories+(m.calories||0)*m.portions}),{protein:0,carbs:0,fat:0,calories:0});
   const flt=foods.filter(f=>f.category!=="One-off"&&f.name.toLowerCase().includes(search.toLowerCase())&&(cat==="All"||f.category===cat));
-  function getSuggested(){const remPro=Math.max(0,mt.protein-Math.round(tot.protein));const remCal=Math.max(0,mt.calories-Math.round(tot.calories));const remFat=Math.max(0,mt.fat-Math.round(tot.fat));if(remPro<10||foods.length===0)return[];const loggedIds=new Set(log.map(m=>m.foodId).filter(Boolean));const proRatio=remPro*4/Math.max(remCal,1);const seed=Math.floor(Date.now()/3600000);return foods.filter(f => f.protein_g > 0 && f.calories >= 30 && !loggedIds.has(f.id) && !['Meal','Fast Food','Misc','Treat','Deli','One-off'].includes(f.category)).map((f,i)=>{const lean=f.protein_g*4/(f.calories||1);const calFit=1-Math.min(1,Math.abs(f.calories-remCal*0.3)/500);const fatPenalty=remFat<20&&f.fat_g>10?-0.5:0;const variety=Math.sin(seed+i*137.5)*0.15;return{...f,score:lean*proRatio*60+calFit*20+fatPenalty+variety};}).sort((a,b)=>b.score-a.score).slice(0,3);}
+  function getSuggested(){const remPro=Math.max(0,activeMt.protein-Math.round(tot.protein));const remCal=Math.max(0,activeMt.calories-Math.round(tot.calories));const remFat=Math.max(0,activeMt.fat-Math.round(tot.fat));if(remPro<10||foods.length===0)return[];const loggedIds=new Set(log.map(m=>m.foodId).filter(Boolean));const proRatio=remPro*4/Math.max(remCal,1);const seed=Math.floor(Date.now()/3600000);return foods.filter(f => f.protein_g > 0 && f.calories >= 30 && !loggedIds.has(f.id) && !['Meal','Fast Food','Misc','Treat','Deli','One-off'].includes(f.category)).map((f,i)=>{const lean=f.protein_g*4/(f.calories||1);const calFit=1-Math.min(1,Math.abs(f.calories-remCal*0.3)/500);const fatPenalty=remFat<20&&f.fat_g>10?-0.5:0;const variety=Math.sin(seed+i*137.5)*0.15;return{...f,score:lean*proRatio*60+calFit*20+fatPenalty+variety};}).sort((a,b)=>b.score-a.score).slice(0,3);}
   const suggested=getSuggested();
-  const remPro=Math.max(0,mt.protein-Math.round(tot.protein));
-  const remCal=Math.max(0,mt.calories-Math.round(tot.calories));
+  const remPro=Math.max(0,activeMt.protein-Math.round(tot.protein));
+  const remCal=Math.max(0,activeMt.calories-Math.round(tot.calories));
   async function recalc(){const w=parseFloat(calcW)||205,h=parseFloat(calcH)||71,age=parseFloat(calcAge)||30;const bf=parseFloat(calcBF)||20;const act=ACTIVITY.find(a=>a.name===calcAct)||ACTIVITY[1];const goal=GOALS.find(g=>g.name===calcG)||GOALS.find(g=>g.name==="Maintain");const dr=parseFloat(calcRC);const plan=macroPlan({w,h,age,bf,actMult:act.mult,empirical:useEmpirical?(parseFloat(empiricalMaint)||3100):null,delta:goal.delta,pPer:parseFloat(calcP)||1.18,fPer:parseFloat(calcF)||0.37,drop:Number.isFinite(dr)?dr:100});const{protein,carbs,fat}=plan;const cal=plan.calories,rc=plan.restCarbs,rcal=plan.restCalories;setMt({protein,carbs,fat,calories:cal,goalName:calcG,bw:w,restCarbs:rc,restCalories:rcal});cache.set("mt",{protein,carbs,fat,calories:cal,goalName:calcG,bw:w,restCarbs:rc,restCalories:rcal});if(useEmpirical)cache.set("empiricalMaint",empiricalMaint);setShowCalc(false);try{const row={protein_g_target:protein,carbs_g_target:carbs,fat_g_target:fat,calories_target:cal,bodyweight_lb:w,goal_name:calcG,protein_per_lb:parseFloat(calcP)||null,fat_per_lb:parseFloat(calcF)||null,rest_carbs_g:rc,rest_calories:rcal};const{data:upd,error}=await supabase.from("macro_targets").update(row).eq("is_active",true).select("id");if(error)throw error;if(!upd?.length){const{error:ie}=await supabase.from("macro_targets").insert({...row,is_active:true,activity_factor:null});if(ie)throw ie;}setSaveErr(null);}catch(e){console.error("macro target save failed",e);setSaveErr("Targets saved on this phone only. The database save failed, so another device (or a reload) may show the old targets. Try Set as targets again when you have signal.");}}
   function previewMacros(overrideGoal){const w=parseFloat(calcW)||205,h=parseFloat(calcH)||71,age=parseFloat(calcAge)||30;const bf=parseFloat(calcBF)||20;const act=ACTIVITY.find(a=>a.name===calcAct)||ACTIVITY[1];const goal=GOALS.find(g=>g.name===(overrideGoal||calcG))||GOALS.find(g=>g.name==="Maintain");const dr=parseFloat(calcRC);return macroPlan({w,h,age,bf,actMult:act.mult,empirical:useEmpirical?(parseFloat(empiricalMaint)||3100):null,delta:goal.delta,pPer:parseFloat(calcP)||1.18,fPer:parseFloat(calcF)||0.37,drop:Number.isFinite(dr)?dr:100});}
   async function startScan(){scanLockRef.current=false;setShowScan(true);setShowAI(false);setAiResult(null);setScanStatus("Starting camera...");try{const ZXing=await import("@zxing/browser");const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});streamRef.current=stream;if(scanRef.current){scanRef.current.srcObject=stream;scanRef.current.play();}setScanStatus("Point camera at barcode");const reader=new ZXing.BrowserMultiFormatReader();reader.decodeFromStream(stream,scanRef.current,async(result,err)=>{if(!result||scanLockRef.current)return;scanLockRef.current=true;const barcode=result.getText();if(streamRef.current){streamRef.current.getTracks().forEach(t=>t.stop());streamRef.current=null;}setScanStatus("Looking up product...");try{const res=await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json`);const data=await res.json();if(data.status===1&&data.product){const p=data.product;const n=p.nutriments;const hasServingData=n.proteins_serving!=null||n["energy-kcal_serving"]!=null;const servingQty=parseFloat(p.serving_quantity)||0;const servingSize=p.serving_size||"serving";let protein,carbs,fat,calories;if(hasServingData){protein=parseFloat(n.proteins_serving||0);carbs=parseFloat(n.carbohydrates_serving||0);fat=parseFloat(n.fat_serving||0);calories=parseFloat(n["energy-kcal_serving"]||0);}else if(servingQty>0){const scale=servingQty/100;protein=parseFloat(n.proteins||0)*scale;carbs=parseFloat(n.carbohydrates||0)*scale;fat=parseFloat(n.fat||0)*scale;calories=parseFloat(n["energy-kcal"]||0)*scale;}else{protein=parseFloat(n.proteins||0);carbs=parseFloat(n.carbohydrates||0);fat=parseFloat(n.fat||0);calories=parseFloat(n["energy-kcal"]||0);}setAiResult({name:p.product_name||p.generic_name||"Scanned food",portion_size:servingQty||100,portion_unit:servingSize,protein_g:Math.round(protein*10)/10,carbs_g:Math.round(carbs*10)/10,fat_g:Math.round(fat*10)/10,calories:Math.round(calories),notes:hasServingData?"From barcode scan":servingQty>0?"Scaled to serving size":"Per 100g — check serving size"});setShowScan(false);setShowAI(true);setScanStatus("Point camera at barcode");}else{setScanStatus("Product not found — try AI Log instead");setTimeout(()=>{setShowScan(false);scanLockRef.current=false;},2500);}}catch{setScanStatus("Lookup failed — try AI Log instead");setTimeout(()=>{setShowScan(false);scanLockRef.current=false;},2500);}});}catch(e){setScanStatus(`Camera error: ${e.message}`);setTimeout(()=>setShowScan(false),2500);}}
@@ -2113,12 +2136,16 @@ function Stats({meas,week,online,activeProgram}){
   useEffect(()=>{getWeekReview(reviewWeek);},[reviewWeek]);
   async function getWeekReview(wk){
     try{
-      const{data:sessions}=await supabase.from("workout_sessions").select("id").eq("week_number",wk).eq("program_id",activeProgram);
+      const{data:sessions}=await supabase.from("workout_sessions").select("id,training_day_id").eq("week_number",wk).eq("program_id",activeProgram);
       if(!sessions||!sessions.length){setReviewData({empty:true,week:wk});return;}
       const sessionIds=sessions.map(s=>s.id);
-      const{data:sets}=await supabase.from("workout_sets").select("exercise_id,weight_lb,reps,rir,exercises(name,primary_muscle,secondary_muscles)").in("session_id",sessionIds).gt("reps",0);
-      const sessionsCompleted=sessions.length;
-      const completionPct=Math.round((sessionsCompleted/4)*100);
+      const{data:sets}=await supabase.from("workout_sets").select("session_id,exercise_id,weight_lb,reps,rir,exercises(name,primary_muscle,secondary_muscles)").in("session_id",sessionIds).gt("reps",0);
+      // A session row exists as soon as a day is opened, so only days with logged sets count, and the optional day does not count toward the core total.
+      const{data:tdays}=await supabase.from("training_days").select("id,focus").eq("program_id",activeProgram);
+      const coreIds=new Set((tdays||[]).filter(d=>!isOptionalDay(d)).map(d=>d.id));
+      const trained=new Set((sets||[]).map(x=>x.session_id));
+      const sessionsCompleted=sessions.filter(x=>trained.has(x.id)&&(coreIds.size===0||coreIds.has(x.training_day_id))).length;
+      const completionPct=Math.min(100,Math.round((sessionsCompleted/(coreIds.size||4))*100));
       const rirs=(sets||[]).filter(s=>s.rir!==null&&s.rir!==undefined).map(s=>s.rir);
       const avgRIR=rirs.length?parseFloat((rirs.reduce((a,b)=>a+b,0)/rirs.length).toFixed(1)):null;
       const volumeByMuscle={};
