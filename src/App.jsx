@@ -1690,6 +1690,7 @@ function RemindersCard(){
         <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>
           <button disabled={busy} onClick={()=>test("basic")} style={{...btnGhost,padding:"6px 12px",fontSize:11}}>Send test</button>
           <button disabled={busy} onClick={()=>test("morning")} style={{...btnGhost,padding:"6px 12px",fontSize:11}}>Preview today's plan</button>
+          <button disabled={busy} onClick={()=>test("walk")} style={{...btnGhost,padding:"6px 12px",fontSize:11}}>Test walk</button>
           <button disabled={busy} onClick={disable} style={{...btnGhost,padding:"6px 12px",fontSize:11}}>Turn off</button>
         </div>
       </div>}
