@@ -58,21 +58,46 @@ function blockNumber(wk){return Math.ceil(wk/4);}
 function isTodayTraining(){const d=new Date().getDay();const idx=d===0?6:d-1;return ROTATION[idx]!=="Rest";}
 function todayDayName(){const d=new Date().getDay();const idx=d===0?6:d-1;return ROTATION[idx];}
 const GOALS=[
-  {name:"Cut",delta:-350,desc:"-350 cal"},
+  {name:"Cut",delta:-500,desc:"-500 cal"},
+  {name:"Slow Cut",delta:-250,desc:"-250 cal"},
   {name:"Maintain",delta:0,desc:"TDEE"},
-  {name:"Lean Bulk",delta:175,desc:"+175 cal"},
+  {name:"Lean Bulk",delta:250,desc:"+250 cal"},
   {name:"Bulk",delta:400,desc:"+400 cal"},
 ];
+// Standard Mifflin/Harris multipliers: 1.55 is "3-5 hard sessions a week", 1.725 is "6-7".
 const ACTIVITY=[
-  {name:"Light",label:"1-2x/week",mult:1.375},
-  {name:"Moderate",label:"3-4x/week",mult:1.55},
-  {name:"Active",label:"5x/week",mult:1.725},
-  {name:"Very Active",label:"6-7x/week",mult:1.9},
+  {name:"Light",label:"1-3x/week",mult:1.375},
+  {name:"Moderate",label:"3-5x/week",mult:1.55},
+  {name:"Active",label:"6-7x/week",mult:1.725},
+  {name:"Very Active",label:"2x/day or physical job",mult:1.9},
 ];
 function calcTDEE(weightLb,heightIn,age,actMult){
   const wKg=weightLb*0.453592,hCm=heightIn*2.54;
   const bmr=10*wKg+6.25*hCm-5*age+5;
   return Math.round(bmr*actMult);
+}
+// Carb cycling keeps the WEEKLY average on the goal: training days sit a little above it and
+// rest days a little below. `drop` is how many grams of carbs rest days lose.
+const TRAIN_DAYS=ROTATION.filter(d=>d!=="Rest").length,REST_DAYS=ROTATION.length-TRAIN_DAYS;
+function macroPlan({w,h,age,bf,actMult,empirical,delta,pPer,fPer,drop}){
+  const leanMass=w*(1-bf/100);
+  const tdee=empirical!=null?empirical:calcTDEE(w,h,age,actMult);
+  const D=Math.max(0,drop||0);
+  const avg=tdee+delta;
+  const protein=Math.round(leanMass*pPer);
+  const fat=Math.max(70,Math.round(leanMass*fPer));
+  const calories=Math.round(avg+(REST_DAYS*D*4)/ROTATION.length);
+  const carbs=Math.max(0,Math.round((calories-protein*4-fat*9)/4));
+  const restCarbs=Math.max(0,carbs-Math.round(D));
+  const restCalories=Math.round(calories-(carbs-restCarbs)*4);
+  return{protein,carbs,fat,calories,restCarbs,restCalories,tdee,avg:Math.round(avg),leanMass:Math.round(leanMass)};
+}
+// Targets for a kind of day. A saved rest day never carries MORE carbs or calories than a training
+// day (an older save did), and with no saved rest values it falls back to 100 g / 400 cal lower.
+function dayTargets(mt,training){
+  if(training)return mt;
+  const saved=!!mt.restCarbs;
+  return{...mt,carbs:saved?Math.min(mt.restCarbs,mt.carbs):Math.max(0,mt.carbs-100),calories:saved?Math.min(mt.restCalories||mt.calories,mt.calories):Math.max(1500,mt.calories-400)};
 }
 let VOL_TARGETS={};
 async function loadVolTargets(){
@@ -100,9 +125,12 @@ function weightTrend(meas){
   const sl=recent.length>=5&&recent[recent.length-1].t-recent[0].t>=10?slopePerDay(recent):null;
   return{series,trend:series[series.length-1].trend,last:pts[pts.length-1],rate:sl==null?null:sl*7,recentCount:recent.length,daysSinceLast:today-pts[pts.length-1].t};
 }
-// Target weekly change as % of bodyweight. Gaining ranges follow Iraki et al. 2019
-// (0.25-0.5%/wk for novice/intermediate); cutting 0.5-1%/wk.
-const GOAL_RATES={"Cut":[-1,-0.5],"Maintain":[-0.25,0.25],"Lean Bulk":[0.25,0.5],"Bulk":[0.5,0.75]};
+// Target weekly change as % of bodyweight. Each goal's default calorie change sits inside its own band
+// at about 205 lb, so the weekly check only fires when your real trend drifts. Sources: Helms 2014
+// (cutting 0.5-1%/wk; the slow edge is eased to 0.4 so the -500 cal default is not flagged against
+// itself) and Iraki 2019 (gaining 0.25-0.5%/wk, slower for advanced lifters). Slow Cut (about -250 cal,
+// ~0.5 lb/wk) is for losing fat while still building muscle.
+const GOAL_RATES={"Cut":[-1,-0.4],"Slow Cut":[-0.5,-0.2],"Maintain":[-0.25,0.25],"Lean Bulk":[0.2,0.5],"Bulk":[0.35,0.75]};
 function rateAdvice(rate,bw,goal){
   const band=GOAL_RATES[goal]||GOAL_RATES["Maintain"];if(rate==null||!bw)return null;
   const lo=band[0]*bw/100,hi=band[1]*bw/100,mid=(lo+hi)/2;
@@ -125,6 +153,56 @@ async function estimateMaintenance(meas,windowDays=28){
   const avgIn=full.reduce((a,b)=>a+b,0)/full.length;const sl=slopePerDay(win);
   return{ready:true,maint:Math.round((avgIn-sl*3500)/10)*10,avgIn:Math.round(avgIn),rate:sl*7,days:full.length,weighIns:win.length};
 }
+
+// ── Daily adjustment ─────────────────────────────────────────────────────────
+// Turns yesterday's intake and the weight/waist trend into a small, capped suggestion: a few extra
+// cardio minutes today and a slightly lower calorie target for the next 3 days. Plain arithmetic,
+// never automatic: the user taps to accept. Burn is net of resting, (MET - 1) x 3.5 x kg / 200 per
+// minute, with MET from the Compendium of Physical Activities (stairs 9, walking 4.3) and the ACSM
+// walking equation for a 12% incline at 3 mph (about 8). These are estimates, not measurements.
+const CARDIO_MET={stairs:9,incline:8,walk:4.3};
+const ADJ={maxExtraMin:10,maxTotalMin:45,maxTrim:200,floorKcal:1800,tolFrac:0.05,tolMin:150,cardioShare:0.3,trimDays:3,minLogged:1200,restWalkMin:15};
+function dateOffset(n){const d=new Date();d.setDate(d.getDate()+n);return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;}
+function cardioKcalPerMin(kind,lb){return Math.max(1,((CARDIO_MET[kind]||CARDIO_MET.walk)-1)*3.5*(lb*0.45359)/200);}
+// Modality follows the program: stairs on upper and arms days (legs fresh), incline walk or sled on
+// lower days (stairs overlap squats and leg press), a Zone 2 walk on rest days.
+function cardioForDay(exercises){
+  const ex=(exercises||[]).find(e=>e.isCardio)||null;
+  if(!ex)return{kind:"walk",base:ADJ.restWalkMin,name:"Zone 2 walk",hasEntry:false};
+  const nm=(ex.name||"").toLowerCase();
+  const range=/(\d+)\s*[–-]\s*(\d+)\s*min/.exec(ex.cues||""),single=/(\d+)\s*min/.exec(ex.cues||"");
+  return{kind:/stair/.test(nm)?"stairs":"incline",base:range?parseInt(range[2]):single?parseInt(single[1]):20,name:ex.name,hasEntry:true};
+}
+// Waist change between the latest reading and one at least 10 days older, only if the latest is under 5 weeks old.
+function waistChange(meas,todayNum){
+  const w=(meas||[]).filter(m=>parseFloat(m.waist_in)>0&&m.measure_date).slice().sort((a,b)=>String(a.measure_date).localeCompare(String(b.measure_date)));
+  if(w.length<2)return null;
+  const last=w[w.length-1];if(todayNum-dayNum(last.measure_date)>35)return null;
+  const prev=w.slice().reverse().find(m=>dayNum(last.measure_date)-dayNum(m.measure_date)>=10);
+  if(!prev)return null;
+  return{delta:parseFloat(last.waist_in)-parseFloat(prev.waist_in),since:new Date(prev.measure_date+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric"})};
+}
+// yKcal is null when yesterday was not logged (or under minLogged cal, which counts as partly logged).
+function planAdjust({lb,goal,yKcal,yTarget,todayTarget,rate,waist,cardio}){
+  const gaining=goal==="Lean Bulk"||goal==="Bulk";
+  const reasons=[];let over=0,trend=0;
+  if(yKcal!=null&&!gaining){
+    const tol=Math.max(ADJ.tolMin,Math.round(yTarget*ADJ.tolFrac));
+    if(yKcal-yTarget>tol){over=yKcal-yTarget-tol;reasons.push(`Yesterday ${Math.round(yKcal)} cal vs ${Math.round(yTarget)} target`);}
+  }
+  const adv=rateAdvice(rate,lb,goal);
+  if(adv&&!adv.ok&&adv.kcal<=-50){trend=-adv.kcal;reasons.push(`Weight trend ${rate>=0?"+":""}${rate.toFixed(1)} lb/wk (goal ${adv.lo.toFixed(1)} to ${adv.hi.toFixed(1)})`);}
+  if(!gaining&&waist&&waist.delta>=0.5){trend=Math.max(trend,100);reasons.push(`Waist up ${waist.delta.toFixed(1)} in since ${waist.since}`);}
+  const kpm=cardioKcalPerMin(cardio.kind,lb);
+  const cardioKcal=ADJ.cardioShare*over+0.5*trend;
+  const room=Math.max(0,Math.min(ADJ.maxExtraMin,ADJ.maxTotalMin-cardio.base));
+  const extraMin=Math.max(0,Math.min(room,Math.round(cardioKcal/kpm/5)*5));
+  let trim=(1-ADJ.cardioShare)*over/ADJ.trimDays+0.5*trend;
+  trim=Math.min(ADJ.maxTrim,Math.round(trim/10)*10);
+  trim=Math.max(0,Math.min(trim,Math.round(todayTarget-ADJ.floorKcal)));
+  return{extraMin,trimKcal:trim,trimDays:ADJ.trimDays,reasons,over,trend,burn:Math.round(extraMin*kpm),cardio:{...cardio,total:cardio.base+extraMin}};
+}
+// ── end daily adjustment ──────────────────────────────────────────────────────
 
 // Fractional volume: a working set counts 1.0 for the primary muscle and 0.5 for each
 // secondary muscle (exercises.secondary_muscles), per Pelland et al. 2025. Upper-chest
@@ -824,7 +902,7 @@ function App({userEmail}){
           </div>
         </div>
       )}
-      {tab==="train"&&!selDay&&<DaySelect userEmail={userEmail} days={days} onSelect={setSelDay} week={week} setWeek={setWeek} restDur={restDur} setRestDur={setRestDur} weekType={weekType} setWeekType={setWeekType} online={online} activeProgram={activeProgram} switchProgram={switchProgram} meas={meas} onAddMeas={(m,replace)=>setMeas(p=>(replace?p.map(x=>x.id===m.id?m:x):[...p,m]).sort((a,b)=>a.measure_date.localeCompare(b.measure_date)))}/>}
+      {tab==="train"&&!selDay&&<DaySelect userEmail={userEmail} days={days} onSelect={setSelDay} week={week} setWeek={setWeek} restDur={restDur} setRestDur={setRestDur} weekType={weekType} setWeekType={setWeekType} online={online} activeProgram={activeProgram} switchProgram={switchProgram} meas={meas} mt={mt} onAddMeas={(m,replace)=>setMeas(p=>(replace?p.map(x=>x.id===m.id?m:x):[...p,m]).sort((a,b)=>a.measure_date.localeCompare(b.measure_date)))}/>}
       {tab==="train"&&selDay&&<Session day={selDay} onBack={()=>setSelDay(null)} week={week} restDur={restDur} weekType={weekType} isDeload={weekType==="Deload"} online={online} onPC={()=>setPc(getPending().length)} activeProgram={activeProgram}/>}
       {tab==="fuel"&&<Fuel foods={foods} setFoods={setFoods} mt={mt} setMt={setMt} meas={meas} online={online} onPC={()=>setPc(getPending().length)} onAddItem={setIncoming}/>}
       {tab==="body"&&<Body mt={mt} meas={meas} onAdd={m=>setMeas(p=>[...p,m].sort((a,b)=>a.measure_date.localeCompare(b.measure_date)))} online={online} onPC={()=>setPc(getPending().length)}/>}
@@ -1020,7 +1098,7 @@ function MuscleDiagram({muscle,color,imageUrl,exerciseName,exerciseId}){
   );
 }
 
-function DaySelect({userEmail,days,onSelect,week,setWeek,restDur,setRestDur,weekType,setWeekType,online,activeProgram,switchProgram,meas,onAddMeas}){
+function DaySelect({userEmail,days,onSelect,week,setWeek,restDur,setRestDur,weekType,setWeekType,online,activeProgram,switchProgram,meas,mt,onAddMeas}){
   const[showCfg,setShowCfg]=useState(false);
   const[wc,setWc]=useState(null);
   const[summary,setSummary]=useState(null);
@@ -1136,6 +1214,8 @@ function DaySelect({userEmail,days,onSelect,week,setWeek,restDur,setRestDur,week
           </button>
         )}
       </div>
+
+      {mt&&<AdjustCard days={days} mt={mt} meas={meas} online={online}/>}
 
       {/* ── Cut progress tracker ── */}
       {(goalBW||goalBF)?((()=>{
@@ -1366,6 +1446,7 @@ function Session({day,onBack,week,restDur,weekType,isDeload,online,onPC,activePr
         <div style={{textAlign:"right",flexShrink:0}}><div style={{fontSize:18,fontWeight:700,fontFamily:mono,color:comp===100?C.gn:comp>0?C.am:C.mt}}>{comp}%</div><div style={{fontSize:8,color:C.mt,fontFamily:mono,marginTop:1,textTransform:"uppercase",letterSpacing:"0.06em"}}>{comp===100?"complete":"done"}</div>{saved&&<div style={{fontSize:8,color:C.gn,fontFamily:mono,marginTop:1}}>{saved}</div>}</div>
       </div>
       <div style={{width:"100%",height:6,background:C.bd,borderRadius:3,marginBottom:10,overflow:"hidden"}}><div style={{width:`${comp}%`,height:"100%",background:comp===100?C.gn:C.ac,borderRadius:3,transition:"width 0.3s"}}/></div>
+      {(()=>{const a=cache.get("adj_plan");if(!a||a.date!==localDate()||!(a.extraMin>0)||day.name!==todayDayName())return null;return(<div style={{background:`${C.gn}0d`,border:`1px solid ${C.gn}33`,borderRadius:10,padding:"8px 12px",marginBottom:12,fontSize:12,color:C.tx}}>Cardio today: <b>{a.name} {a.total} min</b> <span style={{color:C.gn}}>(+{a.extraMin} from Today's adjustment)</span></div>);})()}
       <div style={{marginBottom:12,position:"relative"}}>
         <textarea value={notes} onChange={e=>setNotes(e.target.value)} onBlur={e=>saveNotes(e.target.value)} placeholder="Session notes — how you felt, anything off, PRs to remember..." style={{...inpL,height:notes?68:38,resize:"none",padding:"9px 12px",lineHeight:1.5,fontSize:12,color:C.tx,transition:"height 0.2s",fontFamily:sans}}/>
         {notesSaved&&<span style={{position:"absolute",right:10,bottom:8,fontSize:9,color:C.gn,fontFamily:mono}}>saved</span>}
@@ -1554,6 +1635,72 @@ function Session({day,onBack,week,restDur,weekType,isDeload,online,onPC,activePr
   );
 }
 
+// Suggestion card on the Train screen. Reads the last 7 days of meals, the weight trend and waist,
+// and offers a capped change the user can accept. Accepting only writes to localStorage (il_adj_*):
+// today's cardio plan for the workout banner and a 3-day calorie trim that Fuel applies to carbs.
+function AdjustCard({days,mt,meas,online}){
+  const td=localDate();
+  const[byDay,setByDay]=useState(()=>cache.get("adj_intake")||null);
+  const[acc,setAcc]=useState(()=>{const a=cache.get("adj_plan");return a&&a.date===td?a:null;});
+  const[hid,setHid]=useState(()=>cache.get("adj_dismissed")===td);
+  const wt=useMemo(()=>weightTrend(meas),[meas]);
+  useEffect(()=>{if(!online)return;let live=true;(async()=>{try{
+    const{data,error}=await net(supabase.from("meal_log").select("log_date,portions,foods(calories)").gte("log_date",dateOffset(-7)).limit(1000));
+    if(error)throw error;
+    const m={};(data||[]).forEach(r=>{m[r.log_date]=(m[r.log_date]||0)+(parseFloat(r.foods?.calories)||0)*(parseFloat(r.portions)||1);});
+    cache.set("adj_intake",m);if(live)setByDay(m);
+  }catch{}})();return()=>{live=false;};},[online,td]);
+  if(mt.noTargets||(hid&&!acc))return null;
+  const todayName=todayDayName();
+  const yTraining=ROTATION[(new Date().getDay()+5)%7]!=="Rest";
+  const yRaw=byDay?byDay[dateOffset(-1)]:null;
+  const yKcal=yRaw!=null&&yRaw>=ADJ.minLogged?yRaw:null;
+  const fresh=wt&&wt.daysSinceLast<=21;
+  const lb=(fresh?wt.trend:null)||wt?.last?.w||mt.bw||205;
+  const plan=planAdjust({lb,goal:mt.goalName||"Maintain",yKcal,yTarget:dayTargets(mt,yTraining).calories,todayTarget:dayTargets(mt,todayName!=="Rest").calories,rate:fresh?wt.rate:null,waist:waistChange(meas,dayNum(td)),cardio:cardioForDay((days.find(d=>d.name===todayName)||{}).exercises)});
+  const act=plan.extraMin>0||plan.trimKcal>0;
+  const box={background:C.sf,border:`1px solid ${C.bd}`,borderRadius:10,padding:"10px 14px",marginBottom:12};
+  const cname=plan.cardio.kind==="walk"?"Zone 2 walk":plan.cardio.name;
+  function accept(){cache.set("adj_plan",{date:td,extraMin:plan.extraMin,total:plan.cardio.total,name:cname,day:todayName});cache.set("adj_trim",plan.trimKcal>0?{from:td,days:plan.trimDays,kcal:plan.trimKcal}:null);setAcc(cache.get("adj_plan"));}
+  function undo(){cache.set("adj_plan",null);cache.set("adj_trim",null);setAcc(null);}
+  function dismiss(){cache.set("adj_dismissed",td);setHid(true);}
+  const stale=!wt||wt.daysSinceLast>10;
+  const note=stale?<div style={{fontSize:10,color:C.am,marginTop:6}}>{wt?`Last weigh-in ${wt.daysSinceLast} days ago.`:"No weigh-ins yet."} A few a week keeps the trend, and this card, honest.</div>:null;
+  if(acc)return(
+    <div style={{...box,borderColor:`${C.gn}33`}}>
+      <div style={{...lbl,color:C.gn,marginBottom:4}}>Today's adjustment · accepted</div>
+      {acc.extraMin>0&&<div style={{fontSize:12,color:C.tx}}>{acc.name}: {acc.total} min (+{acc.extraMin})</div>}
+      {(cache.get("adj_trim")||{}).kcal>0&&<div style={{fontSize:12,color:C.tx,marginTop:2}}>Fuel targets {(cache.get("adj_trim")||{}).kcal} cal lower for {plan.trimDays} days</div>}
+      <button onClick={undo} style={{background:"none",border:"none",color:C.mt,fontSize:10,cursor:"pointer",padding:0,marginTop:6}}>undo</button>
+    </div>);
+  if(!act&&yKcal==null)return(
+    <div style={box}>
+      <div style={{...lbl,marginBottom:4}}>Today's adjustment</div>
+      <div style={{fontSize:11,color:C.tx2}}>{yRaw!=null?`Yesterday looks partly logged (${Math.round(yRaw)} cal), so there is nothing to adjust from.`:"Nothing logged yesterday, so there is nothing to adjust from."} Log meals in Fuel and this fills in.</div>
+      {note}
+    </div>);
+  if(!act)return(
+    <div style={box}>
+      <div style={{...lbl,marginBottom:4}}>Today's adjustment</div>
+      <div style={{fontSize:11,color:C.tx2}}>Yesterday {Math.round(yKcal)} of {Math.round(dayTargets(mt,yTraining).calories)} cal. No change today.</div>
+      {note}
+    </div>);
+  return(
+    <div style={{...box,borderColor:`${C.ac}33`}}>
+      <div style={{...lbl,color:C.ac,marginBottom:6}}>Today's adjustment</div>
+      {plan.reasons.map((r,i)=><div key={i} style={{fontSize:10,color:C.mt,marginBottom:2}}>{r}</div>)}
+      {yKcal==null&&<div style={{fontSize:10,color:C.am,marginBottom:2}}>Yesterday was not logged, so this comes from your weight and waist trend only.</div>}
+      {plan.extraMin>0&&<div style={{fontSize:13,fontWeight:600,color:C.tx,marginTop:6}}>{cname}: {plan.cardio.total} min <span style={{color:C.ac}}>(+{plan.extraMin}, about {plan.burn} cal)</span></div>}
+      {plan.trimKcal>0&&<div style={{fontSize:13,fontWeight:600,color:C.tx,marginTop:4}}>Eat {plan.trimKcal} cal less a day for {plan.trimDays} days <span style={{fontSize:10,fontWeight:400,color:C.mt}}>(from carbs)</span></div>}
+      <div style={{fontSize:10,color:C.mt,marginTop:6}}>Calories burned are estimates based on a {Math.round(lb)} lb trend weight. Extra cardio is capped at {ADJ.maxExtraMin} min a day.</div>
+      <div style={{display:"flex",gap:8,marginTop:8}}>
+        <button onClick={accept} style={{...btnGhost,flex:1,color:C.gn,borderColor:`${C.gn}44`,fontWeight:600,fontSize:12}}>Accept</button>
+        <button onClick={dismiss} style={{...btnGhost,flex:1,fontSize:12}}>Not today</button>
+      </div>
+      {note}
+    </div>);
+}
+
 function Fuel({foods,setFoods,mt,setMt,meas=[],online,onPC,onAddItem}){
   const[pasteMsg,setPasteMsg]=useState("");
   // Home-screen apps can't be opened by a link from another app, so FlavorFold copies the link and this reads it back.
@@ -1568,11 +1715,14 @@ function Fuel({foods,setFoods,mt,setMt,meas=[],online,onPC,onAddItem}){
   }
   const[log,setLog]=useState([]);const[search,setSearch]=useState("");const[showS,setShowS]=useState(false);const[cat,setCat]=useState("All");const[showCalc,setShowCalc]=useState(false);const[showAdd,setShowAdd]=useState(false);const[showRecent,setShowRecent]=useState(false);const savedMt=cache.get("mt");
   const training=isTodayTraining();
-  const activeMt=training?mt:{...mt,carbs:mt.restCarbs||Math.max(0,mt.carbs-100),calories:mt.restCalories||Math.max(1500,mt.calories-400)};
+  const baseMt=dayTargets(mt,training);
+  // A trim the user accepted on the Train tab (Today's adjustment) lowers carbs for a few days; protein and fat stay put.
+  const adjTrim=(()=>{const a=cache.get("adj_trim");if(!a||!a.from)return 0;const n=dayNum(localDate())-dayNum(a.from);return n>=0&&n<a.days?a.kcal:0;})();
+  const activeMt=adjTrim?{...baseMt,calories:Math.max(1500,baseMt.calories-adjTrim),carbs:Math.max(0,baseMt.carbs-Math.round(adjTrim/4))}:baseMt;
   const latMeas=meas.length>0?meas[meas.length-1]:null;
   const latBW=latMeas?.bodyweight_lb||savedMt?.bw||205;
   const latBF=latMeas?.body_fat_pct||(latMeas?.waist_in&&latMeas?.neck_in&&latMeas?.height_in?navyBF(latMeas.waist_in,latMeas.neck_in,latMeas.height_in):null)||19.5;
-  const[calcW,setCalcW]=useState(String(latBW));const[calcH,setCalcH]=useState(String(latMeas?.height_in||71));const[calcAge,setCalcAge]=useState("30");const[calcBF,setCalcBF]=useState(String(parseFloat(latBF).toFixed(1)));const[calcAct,setCalcAct]=useState("Active");const[calcG,setCalcG]=useState(mt.goalName||savedMt?.goalName||"Maintain");const[calcP,setCalcP]=useState("1.18");const[calcF,setCalcF]=useState("0.37");const[calcRC,setCalcRC]=useState(String(mt.restCarbs||Math.max(0,mt.carbs-100)));const[useEmpirical,setUseEmpirical]=useState(true);const[empiricalMaint,setEmpiricalMaint]=useState(String(cache.get("empiricalMaint")||"3100"));const[nf,setNf]=useState({name:"",portion_size:"",portion_unit:"",protein_g:"",carbs_g:"",fat_g:"",calories:"",category:"Protein"});const[recentFoods,setRecentFoods]=useState([]);const[td]=useState(localDate());
+  const[calcW,setCalcW]=useState(String(latBW));const[calcH,setCalcH]=useState(String(latMeas?.height_in||71));const[calcAge,setCalcAge]=useState("30");const[calcBF,setCalcBF]=useState(String(parseFloat(latBF).toFixed(1)));const[calcAct,setCalcAct]=useState("Moderate");const[calcG,setCalcG]=useState(mt.goalName||savedMt?.goalName||"Maintain");const[calcP,setCalcP]=useState("1.18");const[calcF,setCalcF]=useState("0.37");const[calcRC,setCalcRC]=useState(String(mt.restCarbs!=null&&mt.restCarbs<=mt.carbs?mt.carbs-mt.restCarbs:100));const[useEmpirical,setUseEmpirical]=useState(true);const[empiricalMaint,setEmpiricalMaint]=useState(String(cache.get("empiricalMaint")||"3100"));const[nf,setNf]=useState({name:"",portion_size:"",portion_unit:"",protein_g:"",carbs_g:"",fat_g:"",calories:"",category:"Protein"});const[recentFoods,setRecentFoods]=useState([]);const[td]=useState(localDate());
   const[showAI,setShowAI]=useState(false);const[aiText,setAiText]=useState("");const[aiImg,setAiImg]=useState(null);const[aiImgMime,setAiImgMime]=useState("image/jpeg");const[aiLoading,setAiLoading]=useState(false);const[aiResult,setAiResult]=useState(null);const[aiError,setAiError]=useState(null);const aiFileRef=useRef(null);const[showScan,setShowScan]=useState(false);const[scanStatus,setScanStatus]=useState("Point camera at barcode");const scanRef=useRef(null);const streamRef=useRef(null);const scanLockRef=useRef(false);
   const[saveErr,setSaveErr]=useState(null);
   const[maintEst,setMaintEst]=useState(null);
@@ -1597,8 +1747,8 @@ function Fuel({foods,setFoods,mt,setMt,meas=[],online,onPC,onAddItem}){
   const suggested=getSuggested();
   const remPro=Math.max(0,mt.protein-Math.round(tot.protein));
   const remCal=Math.max(0,mt.calories-Math.round(tot.calories));
-  async function recalc(){const w=parseFloat(calcW)||205,h=parseFloat(calcH)||71,age=parseFloat(calcAge)||30;const bf=parseFloat(calcBF)||20;const leanMass=w*(1-bf/100);const act=ACTIVITY.find(a=>a.name===calcAct)||ACTIVITY[2];const goal=GOALS.find(g=>g.name===calcG)||GOALS[1];const tdee=useEmpirical?parseFloat(empiricalMaint)||3100:calcTDEE(w,h,age,act.mult);const cal=Math.round(tdee+goal.delta);const protein=Math.round(leanMass*(parseFloat(calcP)||1.18));const fat=Math.max(70,Math.round(leanMass*(parseFloat(calcF)||0.37)));const carbs=Math.max(0,Math.round((cal-protein*4-fat*9)/4));const rc=parseInt(calcRC)||Math.max(0,carbs-100);const rcal=Math.round(cal-Math.max(0,carbs-rc)*4);setMt({protein,carbs,fat,calories:cal,goalName:calcG,bw:w,restCarbs:rc,restCalories:rcal});cache.set("mt",{protein,carbs,fat,calories:cal,goalName:calcG,bw:w,restCarbs:rc,restCalories:rcal});if(useEmpirical)cache.set("empiricalMaint",empiricalMaint);setShowCalc(false);try{const row={protein_g_target:protein,carbs_g_target:carbs,fat_g_target:fat,calories_target:cal,bodyweight_lb:w,goal_name:calcG,protein_per_lb:parseFloat(calcP)||null,fat_per_lb:parseFloat(calcF)||null,rest_carbs_g:rc,rest_calories:rcal};const{data:upd,error}=await supabase.from("macro_targets").update(row).eq("is_active",true).select("id");if(error)throw error;if(!upd?.length){const{error:ie}=await supabase.from("macro_targets").insert({...row,is_active:true,activity_factor:null});if(ie)throw ie;}setSaveErr(null);}catch(e){console.error("macro target save failed",e);setSaveErr("Targets saved on this phone only. The database save failed, so another device (or a reload) may show the old targets. Try Set as targets again when you have signal.");}}
-  function previewMacros(overrideGoal){const w=parseFloat(calcW)||205,h=parseFloat(calcH)||71,age=parseFloat(calcAge)||30;const bf=parseFloat(calcBF)||20;const leanMass=w*(1-bf/100);const act=ACTIVITY.find(a=>a.name===calcAct)||ACTIVITY[2];const goal=GOALS.find(g=>g.name===(overrideGoal||calcG))||GOALS[1];const tdee=useEmpirical?parseFloat(empiricalMaint)||3100:calcTDEE(w,h,age,act.mult);const cal=Math.round(tdee+goal.delta);const protein=Math.round(leanMass*(parseFloat(calcP)||1.18));const fat=Math.max(70,Math.round(leanMass*(parseFloat(calcF)||0.37)));const carbs=Math.max(0,Math.round((cal-protein*4-fat*9)/4));return{protein,carbs,fat,calories:cal,tdee,leanMass:Math.round(leanMass)};}
+  async function recalc(){const w=parseFloat(calcW)||205,h=parseFloat(calcH)||71,age=parseFloat(calcAge)||30;const bf=parseFloat(calcBF)||20;const act=ACTIVITY.find(a=>a.name===calcAct)||ACTIVITY[1];const goal=GOALS.find(g=>g.name===calcG)||GOALS.find(g=>g.name==="Maintain");const dr=parseFloat(calcRC);const plan=macroPlan({w,h,age,bf,actMult:act.mult,empirical:useEmpirical?(parseFloat(empiricalMaint)||3100):null,delta:goal.delta,pPer:parseFloat(calcP)||1.18,fPer:parseFloat(calcF)||0.37,drop:Number.isFinite(dr)?dr:100});const{protein,carbs,fat}=plan;const cal=plan.calories,rc=plan.restCarbs,rcal=plan.restCalories;setMt({protein,carbs,fat,calories:cal,goalName:calcG,bw:w,restCarbs:rc,restCalories:rcal});cache.set("mt",{protein,carbs,fat,calories:cal,goalName:calcG,bw:w,restCarbs:rc,restCalories:rcal});if(useEmpirical)cache.set("empiricalMaint",empiricalMaint);setShowCalc(false);try{const row={protein_g_target:protein,carbs_g_target:carbs,fat_g_target:fat,calories_target:cal,bodyweight_lb:w,goal_name:calcG,protein_per_lb:parseFloat(calcP)||null,fat_per_lb:parseFloat(calcF)||null,rest_carbs_g:rc,rest_calories:rcal};const{data:upd,error}=await supabase.from("macro_targets").update(row).eq("is_active",true).select("id");if(error)throw error;if(!upd?.length){const{error:ie}=await supabase.from("macro_targets").insert({...row,is_active:true,activity_factor:null});if(ie)throw ie;}setSaveErr(null);}catch(e){console.error("macro target save failed",e);setSaveErr("Targets saved on this phone only. The database save failed, so another device (or a reload) may show the old targets. Try Set as targets again when you have signal.");}}
+  function previewMacros(overrideGoal){const w=parseFloat(calcW)||205,h=parseFloat(calcH)||71,age=parseFloat(calcAge)||30;const bf=parseFloat(calcBF)||20;const act=ACTIVITY.find(a=>a.name===calcAct)||ACTIVITY[1];const goal=GOALS.find(g=>g.name===(overrideGoal||calcG))||GOALS.find(g=>g.name==="Maintain");const dr=parseFloat(calcRC);return macroPlan({w,h,age,bf,actMult:act.mult,empirical:useEmpirical?(parseFloat(empiricalMaint)||3100):null,delta:goal.delta,pPer:parseFloat(calcP)||1.18,fPer:parseFloat(calcF)||0.37,drop:Number.isFinite(dr)?dr:100});}
   async function startScan(){scanLockRef.current=false;setShowScan(true);setShowAI(false);setAiResult(null);setScanStatus("Starting camera...");try{const ZXing=await import("@zxing/browser");const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});streamRef.current=stream;if(scanRef.current){scanRef.current.srcObject=stream;scanRef.current.play();}setScanStatus("Point camera at barcode");const reader=new ZXing.BrowserMultiFormatReader();reader.decodeFromStream(stream,scanRef.current,async(result,err)=>{if(!result||scanLockRef.current)return;scanLockRef.current=true;const barcode=result.getText();if(streamRef.current){streamRef.current.getTracks().forEach(t=>t.stop());streamRef.current=null;}setScanStatus("Looking up product...");try{const res=await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json`);const data=await res.json();if(data.status===1&&data.product){const p=data.product;const n=p.nutriments;const hasServingData=n.proteins_serving!=null||n["energy-kcal_serving"]!=null;const servingQty=parseFloat(p.serving_quantity)||0;const servingSize=p.serving_size||"serving";let protein,carbs,fat,calories;if(hasServingData){protein=parseFloat(n.proteins_serving||0);carbs=parseFloat(n.carbohydrates_serving||0);fat=parseFloat(n.fat_serving||0);calories=parseFloat(n["energy-kcal_serving"]||0);}else if(servingQty>0){const scale=servingQty/100;protein=parseFloat(n.proteins||0)*scale;carbs=parseFloat(n.carbohydrates||0)*scale;fat=parseFloat(n.fat||0)*scale;calories=parseFloat(n["energy-kcal"]||0)*scale;}else{protein=parseFloat(n.proteins||0);carbs=parseFloat(n.carbohydrates||0);fat=parseFloat(n.fat||0);calories=parseFloat(n["energy-kcal"]||0);}setAiResult({name:p.product_name||p.generic_name||"Scanned food",portion_size:servingQty||100,portion_unit:servingSize,protein_g:Math.round(protein*10)/10,carbs_g:Math.round(carbs*10)/10,fat_g:Math.round(fat*10)/10,calories:Math.round(calories),notes:hasServingData?"From barcode scan":servingQty>0?"Scaled to serving size":"Per 100g — check serving size"});setShowScan(false);setShowAI(true);setScanStatus("Point camera at barcode");}else{setScanStatus("Product not found — try AI Log instead");setTimeout(()=>{setShowScan(false);scanLockRef.current=false;},2500);}}catch{setScanStatus("Lookup failed — try AI Log instead");setTimeout(()=>{setShowScan(false);scanLockRef.current=false;},2500);}});}catch(e){setScanStatus(`Camera error: ${e.message}`);setTimeout(()=>setShowScan(false),2500);}}
   function stopScan(){scanLockRef.current=false;if(streamRef.current){streamRef.current.getTracks().forEach(t=>t.stop());streamRef.current=null;}setShowScan(false);}
   async function handleAIPhoto(e){const input=e.target;const file=input.files?.[0];if(!file)return;let src=file,mime=file.type||"image/jpeg";try{const small=await shrinkImage(file,1600,0.85);if(small){src=small;mime="image/jpeg";}}catch{}setAiImgMime(mime);const reader=new FileReader();reader.onload=ev=>{const b64=ev.target.result.split(",")[1];setAiImg(b64);};reader.readAsDataURL(src);input.value="";}
@@ -1610,7 +1760,7 @@ function Fuel({foods,setFoods,mt,setMt,meas=[],online,onPC,onAddItem}){
   return(
     <div style={{padding:"24px 16px"}}>
       <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",marginBottom:16}}>
-        <div><div style={{fontSize:20,fontWeight:700}}>Fuel</div><div style={{fontSize:11,color:C.mt,marginTop:1}}>{activeMt.calories} cal · {training?"Training day":"Rest day"}{mt.goalName?` · ${mt.goalName}`:""}</div></div>
+        <div><div style={{fontSize:20,fontWeight:700}}>Fuel</div><div style={{fontSize:11,color:C.mt,marginTop:1}}>{activeMt.calories} cal · {training?"Training day":"Rest day"}{mt.goalName?` · ${mt.goalName}`:""}{adjTrim?` · -${adjTrim} from yesterday`:""}</div></div>
         <button onClick={()=>setShowCalc(!showCalc)} style={{...btnGhost,color:showCalc?C.ac:C.mt,borderColor:showCalc?`${C.ac}44`:C.bd,marginTop:2}}>Calculator</button>
       </div>
       {mt.noTargets&&!showCalc&&<button onClick={()=>setShowCalc(true)} style={{...btnS,marginBottom:12,textAlign:"left",padding:"10px 12px",fontSize:12}}>These are placeholder targets. Tap to open the Calculator and set yours.</button>}
@@ -1622,18 +1772,18 @@ function Fuel({foods,setFoods,mt,setMt,meas=[],online,onPC,onAddItem}){
         <div style={{...lbl2,marginBottom:6}}>Maintenance calories</div>
         {maintEst&&(maintEst.ready?<div style={{padding:"8px 12px",background:`${C.ac}0d`,border:`1px solid ${C.ac}33`,borderRadius:8,marginBottom:10,display:"flex",alignItems:"center",gap:10}}><div style={{flex:1}}><div style={{fontSize:13,fontFamily:mono,fontWeight:700,color:C.ac}}>{maintEst.maint} cal</div><div style={{fontSize:10,color:C.mt,marginTop:2}}>From your last 4 weeks: {maintEst.avgIn} cal/day eaten across {maintEst.days} fully logged days, weight {maintEst.rate>=0?"+":""}{maintEst.rate.toFixed(2)} lb/wk ({maintEst.weighIns} weigh-ins)</div></div><button onClick={()=>{setUseEmpirical(true);setEmpiricalMaint(String(maintEst.maint));}} style={{...btnGhost,padding:"6px 10px",fontSize:11,color:C.ac,borderColor:`${C.ac}44`,flexShrink:0}}>Use</button></div>:<div style={{fontSize:10,color:C.mt,marginBottom:10}}>Estimated maintenance from your own logs: not enough data yet. {maintEst.reason}.</div>)}
         <div style={{display:"flex",gap:6,marginBottom:10}}><button onClick={()=>setUseEmpirical(false)} style={{flex:1,padding:"7px",borderRadius:8,border:`1px solid ${!useEmpirical?C.ac:C.bd}`,background:!useEmpirical?`${C.ac}15`:"transparent",color:!useEmpirical?C.ac:C.mt,fontSize:11,fontWeight:!useEmpirical?600:400,cursor:"pointer"}}>Calculate (formula)</button><button onClick={()=>setUseEmpirical(true)} style={{flex:1,padding:"7px",borderRadius:8,border:`1px solid ${useEmpirical?C.ac:C.bd}`,background:useEmpirical?`${C.ac}15`:"transparent",color:useEmpirical?C.ac:C.mt,fontSize:11,fontWeight:useEmpirical?600:400,cursor:"pointer"}}>Real world (what I eat)</button></div>
-        {useEmpirical?(<div style={{marginBottom:12}}><div style={{...lbl2,marginBottom:4}}>Calories currently maintaining on</div><input type="number" value={empiricalMaint} onChange={e=>setEmpiricalMaint(e.target.value)} style={{...inp,fontSize:16}}/><div style={{fontSize:10,color:C.mt,marginTop:5}}>Based on your actual weight trend — more accurate than any formula</div></div>):(<div style={{marginBottom:12}}><div style={{...lbl2,marginBottom:6}}>Activity level</div><div style={{display:"flex",gap:5,flexWrap:"wrap"}}>{ACTIVITY.map(a=><button key={a.name} onClick={()=>setCalcAct(a.name)} style={{padding:"5px 10px",borderRadius:8,border:`1px solid ${calcAct===a.name?C.ac:C.bd}`,background:calcAct===a.name?`${C.ac}15`:"transparent",color:calcAct===a.name?C.ac:C.mt,fontSize:11,fontWeight:calcAct===a.name?600:400,cursor:"pointer"}}>{a.name}<span style={{fontSize:9,color:C.mt,display:"block"}}>{a.label}</span></button>)}</div></div>)}
+        {useEmpirical?(<div style={{marginBottom:12}}><div style={{...lbl2,marginBottom:4}}>Calories currently maintaining on</div><input type="number" value={empiricalMaint} onChange={e=>setEmpiricalMaint(e.target.value)} style={{...inp,fontSize:16}}/>{!(maintEst&&maintEst.ready)&&String(empiricalMaint)==="3100"?<div style={{fontSize:10,color:C.am,marginTop:5}}>3,100 is the app's starting placeholder, not a measured number. Log weight and food for 2 to 3 weeks, then tap Use above, or type your own.</div>:<div style={{fontSize:10,color:C.mt,marginTop:5}}>Based on your actual weight trend — more accurate than any formula</div>}</div>):(<div style={{marginBottom:12}}><div style={{...lbl2,marginBottom:6}}>Activity level</div><div style={{display:"flex",gap:5,flexWrap:"wrap"}}>{ACTIVITY.map(a=><button key={a.name} onClick={()=>setCalcAct(a.name)} style={{padding:"5px 10px",borderRadius:8,border:`1px solid ${calcAct===a.name?C.ac:C.bd}`,background:calcAct===a.name?`${C.ac}15`:"transparent",color:calcAct===a.name?C.ac:C.mt,fontSize:11,fontWeight:calcAct===a.name?600:400,cursor:"pointer"}}>{a.name}<span style={{fontSize:9,color:C.mt,display:"block"}}>{a.label}</span></button>)}</div></div>)}
         <div style={{padding:"8px 12px",background:C.sf2,borderRadius:8,marginBottom:12,display:"flex",justifyContent:"space-between",alignItems:"center"}}><span style={{fontSize:11,color:C.mt}}>{useEmpirical?"Your maintenance":"Calculated TDEE"}</span><span style={{fontFamily:mono,fontSize:14,fontWeight:700,color:C.tx}}>{prev.tdee} cal</span></div>
         <div style={{...lbl2,marginBottom:6}}>Goal</div>
         <div style={{display:"flex",gap:5,flexWrap:"wrap",marginBottom:12}}>{GOALS.map(g=>{const p=previewMacros(g.name);return(<button key={g.name} onClick={()=>setCalcG(g.name)} style={{flex:1,padding:"8px 6px",borderRadius:8,border:`1px solid ${calcG===g.name?C.ac:C.bd}`,background:calcG===g.name?`${C.ac}15`:"transparent",cursor:"pointer",textAlign:"center"}}><div style={{fontSize:12,fontWeight:calcG===g.name?700:400,color:calcG===g.name?C.ac:C.mt}}>{g.name}</div><div style={{fontSize:10,fontFamily:mono,color:calcG===g.name?C.ac:C.mt,marginTop:2}}>{p.calories} cal</div></button>);})}</div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:6,marginBottom:12}}>{[{l:"Protein",v:prev.protein,u:"g",c:C.gn},{l:"Carbs",v:prev.carbs,u:"g",c:C.bl},{l:"Fat",v:prev.fat,u:"g",c:C.am},{l:"Calories",v:prev.calories,u:"",c:C.ac}].map(m=>(<div key={m.l} style={{background:C.sf2,borderRadius:8,padding:"8px 4px",textAlign:"center"}}><div style={{fontSize:16,fontWeight:700,fontFamily:mono,color:m.c}}>{m.v}</div><div style={{fontSize:8,color:C.mt,marginTop:2}}>{m.l}</div></div>))}</div>
         <div style={{marginBottom:12}}>
-          <div style={{...hlbl,marginBottom:6}}>Rest day carbs</div>
+          <div style={{...hlbl,marginBottom:6}}>Rest days: carbs lower by (g)</div>
           <div style={{display:"flex",alignItems:"center",gap:8}}>
             <input type="number" value={calcRC} onChange={e=>setCalcRC(e.target.value)} style={{...inp,flex:1,fontSize:14}}/>
-            <div style={{fontSize:11,color:C.mt,flexShrink:0}}>vs {prev.carbs}g training</div>
+            <div style={{fontSize:11,color:C.mt,flexShrink:0}}>{prev.carbs}g training · {prev.restCarbs}g rest</div>
           </div>
-          <div style={{fontSize:10,color:C.mt,marginTop:4}}>Rest day calories auto-adjust: ~{Math.round(prev.calories-Math.max(0,prev.carbs-(parseInt(calcRC)||prev.carbs-100))*4)} cal</div>
+          <div style={{fontSize:10,color:C.mt,marginTop:4}}>Training {prev.calories} cal · rest {prev.restCalories} cal · week average {Math.round((TRAIN_DAYS*prev.calories+REST_DAYS*prev.restCalories)/ROTATION.length)} cal (goal {prev.avg})</div>
         </div>
         <button onClick={recalc} style={btnP}>Set as targets</button>
       </div>);})()}

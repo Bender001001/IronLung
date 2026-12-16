@@ -107,7 +107,9 @@ Ashslay also uses it for calisthenics skill tracking.
 
 \- Python3 via bash is more reliable than sed for JSX string replacements
 
+- Macro calculator: `macroPlan` keeps the WEEKLY average on the goal (training days sit above it, rest days below by the "carbs lower by" amount); `dayTargets` clamps a saved rest day so it can never exceed training-day carbs/calories. Each goal's default calorie change must sit inside its own `GOAL_RATES` band at ~205 lb. Slow Cut (-250) is the "lose fat, keep building muscle" setting. 3,100 cal is only the placeholder maintenance until `estimateMaintenance` has enough weigh-ins and food logs
 
+- Today's adjustment (`AdjustCard` on the Train tab, pure logic in `planAdjust` between the "Daily adjustment" markers): suggests capped extra cardio minutes (max +10) and a 3-day calorie trim from yesterday's intake, the weight trend and the waist change. It only suggests; Accept writes `il_adj_plan` / `il_adj_trim` to localStorage (no schema). Fuel subtracts the trim from carbs, Session shows a cardio banner. Cardio burn uses (MET-1) x 3.5 x kg / 200 and is an estimate. Days under 1,200 logged cal count as not logged
 
 \## What NOT to do
 
