@@ -111,7 +111,11 @@ Ashslay also uses it for calisthenics skill tracking.
 
 - Today's adjustment (`AdjustCard` on the Train tab, pure logic in `planAdjust` between the "Daily adjustment" markers): suggests capped extra cardio minutes (max +10) and a 3-day calorie trim from yesterday's intake, the weight trend and the waist change. It only suggests; Accept writes `il_adj_plan` / `il_adj_trim` to localStorage (no schema). Fuel subtracts the trim from carbs, Session shows a cardio banner. Cardio burn uses (MET-1) x 3.5 x kg / 200 and is an estimate. Days under 1,200 logged cal count as not logged
 
-\## What NOT to do
+\
+
+- Push reminders (phone notifications): `RemindersCard` in the Settings panel subscribes the installed PWA to Web Push and writes `public.push_subscriptions` (own_rows). The `push-reminders` Supabase Edge Function (supabase/functions/push-reminders, `verify_jwt=false`, does its own auth) is called by pg_cron every 15 minutes with an `x-cron-secret` header; it sends the morning cardio plan once per local day (`morning_hour` to +3 h) and a "10 minute walk" nudge 20-50 min after a 600+ cal meal. VAPID keys and the cron secret live in `public.push_config` (RLS on, no policies, service role only). `logic.js` there is a port of the Daily adjustment helpers: change App.jsx first, mirror it, and run `node supabase/functions/push-reminders/logic.test.mjs` (it fails if the two drift). iOS only delivers pushes to the Home Screen app, and the service worker must always call `showNotification`.
+
+## What NOT to do
 
 \- Don't split App.jsx into multiple component files
 
@@ -120,4 +124,3 @@ Ashslay also uses it for calisthenics skill tracking.
 \- Don't reformat unrelated code
 
 \- Don't rename existing state variables or functions without asking
-
