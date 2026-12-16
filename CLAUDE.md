@@ -62,7 +62,8 @@ Ashslay also uses it for calisthenics skill tracking.
 
 \- Active program: APEX v2 (program\_id=2, since 2026-09-30): Lower A (Mon, stays first), Upper A, Lower B, Upper B are the core 4 days; Arms \& Delts is an optional Saturday pump day (its focus starts with "Optional", which excludes it from weekly completion %). Pre-v2 layout is backed up in the `backup` schema. 2026-10-02: Upper B now leads with Low Incline DB Press (4 sets) and adds Pec Deck after the single-arm pulldown (chest 10 -> 14 weekly sets, Chest priority HIGH); Arms & Delts adds Overhead Triceps Extension (6 biceps / 6 triceps). Prior layout in `backup.training_day_exercises_2026_10_02`. 2026-10-05: Bulgarian Split Squat (id 3, name/cues unchanged) moved to Lower A #2 and Leg Press (id 2, renamed "Quad Leg Press (Standard Stance)" with quad-stance cues so it is not set up for glutes on the hamstring day) to Lower B #3 (backup `backup.training_day_exercises_2026_10_05`).
 
-\- Week number is derived on load: last logged session's week, +1 once you train in a new Mon-Sun calendar week (`syncWeek`)
+\- 2026-12-16 (APEX trim, backups in `backup.training_day_exercises_2026_12_16`, `backup.volume_targets_2026_12_16`, `backup.exercises_2026_12_16`): Lower A order is Smith Squat, Bulgarian, Leg Extension (2 sets), Seated Leg Curl, Lateral Raise, Hip Abductor (#6, supersets with Lateral Raise), Standing Calf, Sit-up, treadmill. Lower B drops Hip Adductor (cardio now #8); Straight Arm Pulldown on Upper B is 2 sets; Low Incline DB Press is 8-12 reps (Upper A and B). Hip Thrust, Hip Abductor and the lateral raises stay on purpose (weak points: glutes, outer hip, shoulder width); Glutes and Abductors volume targets are MED. Chest and side-delt weekly sets are unchanged
+- Week number is derived on load: last logged session's week, +1 once you train in a new Mon-Sun calendar week (`syncWeek`)
 
 \- "Last time" / logbook targets come from the most recent session containing each exercise, any day (`loadLast`)
 
@@ -84,7 +85,9 @@ Ashslay also uses it for calisthenics skill tracking.
 
 \- supabase-js returns `{error}` instead of throwing: check `error` on every write and throw it so the offline queue (`addPending` / `addPendingSet`) catches it
 
-\- Writes to `workout_sets` use upsert with `onConflict: "session_id,exercise_id,set_number"`
+\- Reps logged with no weight: `sv` fills the weight from the set above, else today's suggested weight (`suggestedWeight`), so progression and stall checks never see a 0 lb set. Bodyweight moves have neither and stay 0
+
+- Writes to `workout_sets` use upsert with `onConflict: "session_id,exercise_id,set_number"`
 
 \- PostgREST returns max 1,000 rows per request: use `fetchAll()` for anything that reads full history
 

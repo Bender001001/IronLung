@@ -1421,7 +1421,13 @@ function Session({day,onBack,week,restDur,weekType,isDeload,online,onPC,activePr
     saveTimer.current[k]=setTimeout(()=>sv(eid,sn),800);
   }
 
-  async function sv(eid,sn,overrides={}){if(!sid)return;const k=`${eid}-${sn}`,d={...sdRef.current[k],...overrides};if(!d||(!d.weight&&!d.reps))return;const ck=`session_${day.id}_${week}_${activeProgram}`;const cached=cache.get(ck)||{sid,sets:{}};cached.sets=cached.sets||{};const wasDone=(cached.sets[k]?.reps||0)>0;if(d.reps>0)rememberSet({session_id:sid,exercise_id:eid,set_number:sn,weight_lb:d.weight,reps:d.reps,rir:d.rir??null,workout_sessions:{week_number:week,training_day_id:day.id,session_date:localDate(),week_type:weekType}},activeProgram);if(!wasDone&&d.reps>0){startTimer();setSpan(p=>({start:p?.start||Date.now(),end:Date.now()}));}else if(d.reps>0)setSpan(p=>p?{...p,end:Date.now()}:{start:Date.now(),end:Date.now()});cached.sets[k]={weight:d.weight,reps:d.reps,rir:d.rir,mmc:d.mmc,dbId:d.dbId};cache.set(ck,cached);const queue=()=>{addPendingSet({type:"upsert_set",dbId:d.dbId,sessionId:sid,exerciseId:eid,setNumber:sn,weight:d.weight,reps:d.reps,rir:d.rir??null,mmc:d.mmc??null});onPC();};if(String(sid).startsWith("temp_")){queue();setSaved(new Date().toLocaleTimeString());return;}
+  // The weight an exercise suggests today: the number shown as the placeholder in each set row.
+  function suggestedWeight(ex){const pg=lw[ex.id];if(!pg)return null;const bump=!pg.deload&&pg.rirAdj?.delta===1?(ex.increment||2.5):0;const raw=pg.deload?pg.sw:pg.up?pg.sw:pg.w+bump;return raw&&ex.isCompound&&readiness?.intensity_modifier<1?Math.round(raw*readiness.intensity_modifier/2.5)*2.5:raw;}
+
+  async function sv(eid,sn,overrides={}){if(!sid)return;const k=`${eid}-${sn}`,d={...sdRef.current[k],...overrides};if(!d||(!d.weight&&!d.reps))return;
+    // Reps with no weight (a skipped weight box) would save as 0 lb and be ignored by progression and stall checks. Use the set above, else today's suggested weight. Bodyweight moves have neither, so they stay 0.
+    if(d.reps>0&&!(d.weight>0)){const pw=sdRef.current[`${eid}-${sn-1}`]?.weight;const exo=day.exercises.map(e=>swapMap[e.id]||e).find(e=>e.id===eid);const fb=pw>0?pw:(exo?suggestedWeight(exo):null);if(fb>0){d.weight=fb;setSd(p=>({...p,[k]:{...p[k],weight:fb}}));}}
+    const ck=`session_${day.id}_${week}_${activeProgram}`;const cached=cache.get(ck)||{sid,sets:{}};cached.sets=cached.sets||{};const wasDone=(cached.sets[k]?.reps||0)>0;if(d.reps>0)rememberSet({session_id:sid,exercise_id:eid,set_number:sn,weight_lb:d.weight,reps:d.reps,rir:d.rir??null,workout_sessions:{week_number:week,training_day_id:day.id,session_date:localDate(),week_type:weekType}},activeProgram);if(!wasDone&&d.reps>0){startTimer();setSpan(p=>({start:p?.start||Date.now(),end:Date.now()}));}else if(d.reps>0)setSpan(p=>p?{...p,end:Date.now()}:{start:Date.now(),end:Date.now()});cached.sets[k]={weight:d.weight,reps:d.reps,rir:d.rir,mmc:d.mmc,dbId:d.dbId};cache.set(ck,cached);const queue=()=>{addPendingSet({type:"upsert_set",dbId:d.dbId,sessionId:sid,exerciseId:eid,setNumber:sn,weight:d.weight,reps:d.reps,rir:d.rir??null,mmc:d.mmc??null});onPC();};if(String(sid).startsWith("temp_")){queue();setSaved(new Date().toLocaleTimeString());return;}
     const payload={weight_lb:d.weight,reps:d.reps};if(d.rir!=null)payload.rir=d.rir;if(d.mmc!=null)payload.mmc=d.mmc;try{if(navigator.onLine===false)throw new Error("offline");let savedRowId=d.dbId;if(d.dbId){const{error:ue}=await supabase.from("workout_sets").update(payload).eq("id",d.dbId);if(ue)throw ue;}else{const{data:ins,error:ie}=await supabase.from("workout_sets").upsert({session_id:sid,exercise_id:eid,set_number:sn,...payload},{onConflict:"session_id,exercise_id,set_number"}).select().single();if(ie)throw ie;if(ins){savedRowId=ins.id;setSd(p=>({...p,[k]:{...p[k],dbId:ins.id}}));cached.sets[k].dbId=ins.id;cache.set(ck,cached);}}
       if(savedRowId&&d.weight>0&&d.reps>0&&weekType!=="Deload"){
         const currE1=epley1RM(d.weight,d.reps);
@@ -1508,9 +1514,7 @@ function Session({day,onBack,week,restDur,weekType,isDeload,online,onPC,activePr
           const ex=swapMap[origEx.id]||origEx;
           const es=eff(ex),isE=expEx===xi,dn=done(ex.id,es),all=dn===es,pg=lw[ex.id];
           const rirAdj=pg?.rirAdj;
-          const rirBump=!pg?.deload&&rirAdj?.delta===1?(ex.increment||2.5):0;
-          const rawWeight=pg?(pg.deload?pg.sw:pg.up?pg.sw:pg.w+rirBump):null;
-          const todayWeight=rawWeight&&ex.isCompound&&readiness?.intensity_modifier<1?Math.round(rawWeight*readiness.intensity_modifier/2.5)*2.5:rawWeight;
+          const todayWeight=suggestedWeight(ex);
           const tgtReps=i=>{if(!pg||pg.deload)return null;if(pg.up)return ex.repMin;const l=pg.sets?.[i];if(!l)return null;return l.r>=ex.repMax?ex.repMax:l.r+1;};
           const restFor=restDur||(ex.isCompound?180:90);
           const firstCompound=xi===day.exercises.findIndex(e=>(swapMap[e.id]||e).isCompound);
